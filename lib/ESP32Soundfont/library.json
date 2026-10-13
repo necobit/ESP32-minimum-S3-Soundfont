@@ -1,0 +1,13 @@
+{
+    "name": "Soundfont",
+    "version": "1.0.0",
+    "description": "SoundFont (SF2) synthesizer engine - GM compatible MIDI sound module with reverb and chorus",
+    "keywords": "soundfont, sf2, midi, synthesizer, gm, general-midi, reverb, chorus",
+    "authors": [
+        {
+            "name": "necobut"
+        }
+    ],
+    "frameworks": "arduino",
+    "platforms": "*"
+}

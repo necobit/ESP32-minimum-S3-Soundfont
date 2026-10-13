@@ -1,0 +1,7 @@
+# Name,   Type, SubType, Offset,   Size,      Flags
+# 32MB (GD25Q256E)。GeneralUser GS v2.0.3 は 32,319,396 B (0x1ED27A4) なので
+# sf2data は 0x120000 から末尾まで（0x1EE0000 = 32,374,784 B、余り約54KB）。
+# アプリ領域は 0x110000 (1,088KB)。前版のファームは約360KB。
+nvs,      data, nvs,     0x9000,   0x5000,
+app0,     app,  factory, 0x10000,  0x110000,
+sf2data,  data, 0x40,    0x120000, 0x1EE0000,
