@@ -156,6 +156,9 @@ public:
 
     /// Build a Zone on-the-fly from raw generator data
     static void applyGenerator(Zone& zone, uint16_t gen, int16_t amount);
+    /// プリセット階層のジェネレータを楽器階層の値に足し込む（SF2 2.04 §9.4: プリセット側は相対値）。
+    /// プリセット階層で使えないジェネレータ（アドレス・keynum・sampleModes 等）は無視する。
+    static void addPresetGenerator(Zone& zone, uint16_t gen, int16_t amount);
 
 private:
     // File-based parsing

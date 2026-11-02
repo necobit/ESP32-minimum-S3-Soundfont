@@ -9,7 +9,7 @@ SoundFont GM音源。前版 [ESP32-minimum-Soundfont](../ESP32-minimum-Soundfont
 | MCU | ESP32-S3-PICO-1（フラッシュ8MB内蔵） | 無印ESP32-S3（フラッシュ/PSRAMなし） |
 | フラッシュ | 内蔵8MB | 外付け GD25Q256E 32MB（QSPI） |
 | PSRAM | 8MB Octal（音源では未使用） | なし |
-| SoundFont | TimGM6mb（約5.7MB、GPL-2） | **GeneralUser GS v2.0.3**（約30.8MB） |
+| SoundFont | TimGM6mb（約5.7MB、GPL-2） | **GeneralUser GS v2.0.3**（約30.8MB）。TimGM6mb も選べる |
 | sf2data の位置 | 0x190000 | **0x120000** |
 | ブートローダ | Arduino既製品 | **自前ビルド**（16MB超のキャッシュ対応） |
 
@@ -57,8 +57,8 @@ flowchart LR
 - **MMU**: SF2 はパーティション全体ではなく RIFF ヘッダのサイズ分だけ mmap する。64KBページ512枚（32MB）のうち
   SF2が約494枚、アプリのコード/定数が約6枚。
 
-> **注意: 実機では未検証。** 実験的機能なので、基板ができたら最初に `[3] sf2data mmap OK` まで進むこと、
-> 高いプログラム番号（SF2の後ろの方に入っているサンプル）が正しく鳴ることを確認する。
+2026-10-16 実機確認: 起動ログで `SPI Mode: QIO / 80MHz / Flash Size: 32MB`、`[3] sf2data mmap OK`（末尾照合も通過）。
+サンプルが全て16MB超にある音色（Violin, Fast Strings, Trumpet, Xylophone, Synth Brass 1 など65音色）も出力が出ることを確認。
 
 ### パーティション（`custom_partitions.csv`）
 
@@ -66,7 +66,7 @@ flowchart LR
 |---|---|---|---|
 | nvs | 0x9000 | 0x5000 | |
 | app0 | 0x10000 | 0x110000（1,088KB） | ファーム（現状約360KB） |
-| sf2data | 0x120000 | 0x1EE0000（末尾まで） | GeneralUser GS（余り約54KB） |
+| sf2data | 0x120000 | 0x1EE0000（末尾まで） | SF2（GeneralUser GS なら余り約54KB） |
 
 ### 共有ライブラリの書き換えに注意
 
@@ -83,16 +83,46 @@ pioarduino がそれを検知して元のライブラリを再インストール
 pio run                      # ビルド（初回はライブラリ再ビルドで約3分）
 pio run -t upload            # ブートローダ(自前) + パーティション + ファーム
 
-# SF2は別途 0x120000 へ。32MBあるので 460800bps で十数分かかる見込み（前版の6MBで約2分半）
-python3 ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 \
-  --port /dev/cu.usbserial-D309SBCM --baud 460800 \
-  write_flash 0x120000 data/GeneralUser-GS.sf2
+# SF2は別途 0x120000 へ。3Mbps で約6分半（実測392秒）。460800bps だと約11分半（685秒）
+# esptool は pioarduino 同梱の v5 を使う（pio run -t upload が使うのと同じもの）
+/opt/homebrew/opt/python@3.10/bin/python3.10 \
+  ~/.platformio/packages/tool-esptoolpy@src-df27165f86ed49e6fad18103dba8e4c3/esptool.py \
+  --chip esp32s3 --port /dev/cu.usbserial-D309SBCM --baud 3000000 \
+  write-flash --flash-size 32MB 0x120000 data/GeneralUser-GS.sf2
+
+# TimGM6mb にするときは最後のファイル名を data/TimGM6mb.sf2 に変えるだけ
 ```
+
+> **`~/.platformio/packages/tool-esptoolpy/esptool.py`（v4.5.1）は使わないこと。**
+> 2026-10-16 に実機で、16MBを超える位置への書き込みが下位16MBへ重ね書きされた
+> （0x1800000 用のデータが 0x800000 に消去なしで書かれ、両方のデータのANDになっていた）。
+> 最後のMD5照合で `MD5 of file does not match data in flash!` になる。v5 では `Hash of data verified.` まで通った。
+> 重ね書きはブートローダとアプリの領域（0x0〜）にも及ぶので、失敗したらファームも書き直す。
+>
+> 書き込みは 3Mbps まで通る（2026-10-17 確認、FLINT ESP Programmer R3）。照合は esptool 自身のハッシュ確認で足りる。
+> 一方 `read_flash` は 460800bps / 921600bps でデータ欠け（`Corrupt data`）になった（原因は未調査）。
+> 読み出して確認するときは 115200bps にする。
 
 書き込みは FLINT ESP Programmer R3 経由。基板のピンヘッダ列間が 15.0 → 18.0 mm に変わったため、
 前版用の `prog-adapter` はそのままは挿さらない。
 
-## SoundFont: GeneralUser GS v2.0.3
+## SoundFont
+
+`data/` に2つ入れてあり、0x120000 に書き込んだほうが鳴る。ファームは先頭の RIFF ヘッダからサイズを読んで
+その分だけ mmap するので、**入れ替えにファームの変更や再書き込みは不要**。
+大きいほうから小さいほうへ書き換えたとき、後ろに残る古いデータは読まれない。
+
+| | GeneralUser GS v2.0.3（既定） | TimGM6mb |
+|---|---|---|
+| ファイル | `data/GeneralUser-GS.sf2`（32,319,396 B） | `data/TimGM6mb.sf2`（5,969,788 B） |
+| ライセンス | `data/GeneralUser-GS_LICENSE.txt` | GPL-2（`data/TimGM6mb_LICENSE.txt`） |
+| 前版での実績 | — | 前版 ESP32-minimum-Soundfont の標準 |
+
+TimGM6mb の入手元は MuseScore（musescore-old の `mscore/share/sound/TimGM6mb.sf2`）。`data/TimGM6mb.sf2` は
+その commit 90c33ef のファイルと同一（git blob `e5f72e60`）。著作権表記・ライセンスは Debian パッケージ
+`timgm6mb-soundfont` の記載による。この基板ではまだ鳴らしていない。
+
+### GeneralUser GS v2.0.3
 
 - 入手元: https://github.com/mrbumpy409/GeneralUser-GS （`data/GeneralUser-GS.sf2` は上流と同一。git blob `298b552d`）
 - ライセンス: `data/GeneralUser-GS_LICENSE.txt`。自分の音楽制作には商用も含めて制限なし、
@@ -105,9 +135,17 @@ python3 ~/.platformio/packages/tool-esptoolpy/esptool.py --chip esp32s3 \
 
 ## 性能（前版 ESP32-minimum + TimGM6mb での実機実測）
 
-> **この基板と GeneralUser GS ではまだ測っていない。** エンジンとCPUは同じだが、
-> GeneralUser GS は1ノートで鳴るボイス数（レイヤー）が TimGM6mb と違うので、同じ曲でもボイス数が変わる。
-> 実機ができたら最悪条件を測り直すこと。
+> **この基板 + GeneralUser GS での実測（2026-10-16）**: 最悪条件（Fast Strings、高音域、15chに分散、CC91=80 / CC93=80）
+>
+> | ボイス数 | 平均 | 最大 | 予算比（最大） |
+> |---:|---:|---:|---:|
+> | 32 | 2,606µs | 2,727µs | 51% |
+> | 64 | 3,387µs | 3,516µs | 66% |
+> | 96 | 4,128µs | 4,277µs | 80% |
+> | 128 | 4,883µs | 5,029µs | **94%** |
+>
+> アンダーランは0だが、TimGM6mb の最悪条件 4,440µs（83%）より1割ほど重く、余裕は約6%しかない。
+> 空きヒープは起動後 134KB（PSRAMなし）。以下は前版の記録。
 
 
 ESP32-S3 @240MHz / 48kHz / 256フレーム = **予算 5,333µs/ブロック**。

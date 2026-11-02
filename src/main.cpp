@@ -2,7 +2,7 @@
  * ESP32-minimum-S3 SoM (無印ESP32-S3 + 外付けQSPIフラッシュ32MB + PCM5102A) - GM Sound Module
  *
  * ESP32-minimum-Soundfont (ESP32-S3-PICO-1版) をこの基板へ移したもの。
- * 違いはフラッシュ容量とSoundFont (GeneralUser GS v2.0.3, 約30.8MB) のみで、エンジンは同じ。
+ * 違いはフラッシュ容量とSoundFont (GeneralUser GS v2.0.3, 約30.8MB。TimGM6mb も可) のみで、エンジンは同じ。
  * 16MBを超える領域をmmapするため、platformio.ini の custom_sdkconfig で
  * CONFIG_BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH (ESP-IDF実験的機能) を有効にしている。
  * 画面もボタンも無いので、状態表示と操作はUART0コンソールで行う。
@@ -15,7 +15,7 @@
  *
  * SF2書き込み:
  *   esptool.py --chip esp32s3 --port <port> --baud 460800 \
- *     write_flash 0x120000 data/GeneralUser-GS.sf2
+ *     write_flash 0x120000 data/GeneralUser-GS.sf2   (または data/TimGM6mb.sf2)
  *
  * スレッド安全性:
  *   MIDI受信(loop/Core1) → リングバッファ → audioTask(Core0)でsynth操作
@@ -402,7 +402,7 @@ void setup() {
     uint8_t hdr[12];
     esp_partition_read(part, 0, hdr, sizeof(hdr));
     if (memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "sfbk", 4) != 0) {
-        Serial.println("ERROR: No SF2 in flash. write_flash 0x120000 data/GeneralUser-GS.sf2");
+        Serial.println("ERROR: No SF2 in flash. write_flash 0x120000 data/GeneralUser-GS.sf2 (or data/TimGM6mb.sf2)");
         while (true) delay(1000);
     }
     // パーティション全体ではなくSF2の実サイズだけmapする。

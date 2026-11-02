@@ -526,4 +526,56 @@ void SF2Parser::applyGenerator(Zone& zone, uint16_t gen, int16_t amount) {
     }
 }
 
+static inline int16_t addClamp16(int16_t v, int16_t d) {
+    int32_t r = (int32_t)v + d;
+    if (r > 32767) r = 32767;
+    if (r < -32768) r = -32768;
+    return (int16_t)r;
+}
+
+void SF2Parser::addPresetGenerator(Zone& zone, uint16_t gen, int16_t amount) {
+    switch (gen) {
+        case genCoarseTune:              zone.coarseTune = addClamp16(zone.coarseTune, amount); break;
+        case genFineTune:                zone.fineTune = addClamp16(zone.fineTune, amount); break;
+        case genScaleTuning:             zone.scaleTuning = addClamp16(zone.scaleTuning, amount); break;
+
+        case genDelayVolEnv:             zone.volEnvDelay = addClamp16(zone.volEnvDelay, amount); break;
+        case genAttackVolEnv:            zone.volEnvAttack = addClamp16(zone.volEnvAttack, amount); break;
+        case genHoldVolEnv:              zone.volEnvHold = addClamp16(zone.volEnvHold, amount); break;
+        case genDecayVolEnv:             zone.volEnvDecay = addClamp16(zone.volEnvDecay, amount); break;
+        case genSustainVolEnv:           zone.volEnvSustain = addClamp16(zone.volEnvSustain, amount); break;
+        case genReleaseVolEnv:           zone.volEnvRelease = addClamp16(zone.volEnvRelease, amount); break;
+        case genKeynumToVolEnvHold:      zone.keynumToVolEnvHold = addClamp16(zone.keynumToVolEnvHold, amount); break;
+        case genKeynumToVolEnvDecay:     zone.keynumToVolEnvDecay = addClamp16(zone.keynumToVolEnvDecay, amount); break;
+
+        case genDelayModEnv:             zone.modEnvDelay = addClamp16(zone.modEnvDelay, amount); break;
+        case genAttackModEnv:            zone.modEnvAttack = addClamp16(zone.modEnvAttack, amount); break;
+        case genHoldModEnv:              zone.modEnvHold = addClamp16(zone.modEnvHold, amount); break;
+        case genDecayModEnv:             zone.modEnvDecay = addClamp16(zone.modEnvDecay, amount); break;
+        case genSustainModEnv:           zone.modEnvSustain = addClamp16(zone.modEnvSustain, amount); break;
+        case genReleaseModEnv:           zone.modEnvRelease = addClamp16(zone.modEnvRelease, amount); break;
+        case genModEnvToPitch:           zone.modEnvToPitchVal = addClamp16(zone.modEnvToPitchVal, amount); break;
+        case genModEnvToFilterFc:        zone.modEnvToFilterFcVal = addClamp16(zone.modEnvToFilterFcVal, amount); break;
+
+        case genInitialFilterFc:         zone.initialFilterFc = addClamp16(zone.initialFilterFc, amount); break;
+        case genInitialFilterQ:          zone.initialFilterQ = addClamp16(zone.initialFilterQ, amount); break;
+        case genInitialAttenuation:      zone.initialAttenuation = addClamp16(zone.initialAttenuation, amount); break;
+        case genPan:                     zone.pan = addClamp16(zone.pan, amount); break;
+
+        case genDelayModLFO:             zone.delayModLFO = addClamp16(zone.delayModLFO, amount); break;
+        case genFreqModLFO:              zone.freqModLFO = addClamp16(zone.freqModLFO, amount); break;
+        case genModLfoToPitch:           zone.modLfoToPitchVal = addClamp16(zone.modLfoToPitchVal, amount); break;
+        case genModLfoToFilterFc:        zone.modLfoToFilterFcVal = addClamp16(zone.modLfoToFilterFcVal, amount); break;
+        case genModLfoToVolume:          zone.modLfoToVolumeVal = addClamp16(zone.modLfoToVolumeVal, amount); break;
+        case genDelayVibLFO:             zone.delayVibLFO = addClamp16(zone.delayVibLFO, amount); break;
+        case genFreqVibLFO:              zone.freqVibLFO = addClamp16(zone.freqVibLFO, amount); break;
+        case genVibLfoToPitch:           zone.vibLfoToPitchVal = addClamp16(zone.vibLfoToPitchVal, amount); break;
+
+        case genChorusEffectsSend:       zone.chorusSend = addClamp16(zone.chorusSend, amount); break;
+        case genReverbEffectsSend:       zone.reverbSend = addClamp16(zone.reverbSend, amount); break;
+
+        default: break;   // アドレス, keynum/velocity, sampleModes, exclusiveClass, overridingRootKey 等はプリセット階層では無効
+    }
+}
+
 } // namespace sf2

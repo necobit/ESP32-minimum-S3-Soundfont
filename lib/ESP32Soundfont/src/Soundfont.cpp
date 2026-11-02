@@ -178,8 +178,13 @@ int Soundfont::collectZonesLazy(const sf2::Preset& preset, int key, int velocity
     size_t igenCount = soundFont_.rawIgenCount;
 
     // Build preset-level global zone (first bag without instrument ref)
+    // プリセット階層のジェネレータは楽器階層への相対値なので、Zoneに直接入れず
+    // ジェネレータ番号ごとに記録しておき、最後に楽器ゾーンへ足す（SF2 2.04 §9.4）。
+    // 個別ゾーンの値はグローバルゾーンの値を置き換える。
     sf2::Zone presetGlobal;
     bool hasPresetGlobal = false;
+    int16_t globalGen[sf2::genEndOper] = {};
+    bool globalSet[sf2::genEndOper] = {};
     uint16_t pBagStart = preset.bagIndexStart;
     uint16_t pBagEnd = preset.bagIndexEnd;
 
@@ -198,8 +203,9 @@ int Soundfont::collectZonesLazy(const sf2::Preset& preset, int key, int velocity
                 } else if (pgens[g].genOper == sf2::genVelRange) {
                     presetGlobal.velLo = pgens[g].genAmount.range.lo;
                     presetGlobal.velHi = pgens[g].genAmount.range.hi;
-                } else {
-                    sf2::SF2Parser::applyGenerator(presetGlobal, pgens[g].genOper, pgens[g].genAmount.shAmount);
+                } else if (pgens[g].genOper < sf2::genEndOper) {
+                    globalGen[pgens[g].genOper] = pgens[g].genAmount.shAmount;
+                    globalSet[pgens[g].genOper] = true;
                 }
             }
             hasPresetGlobal = true;
@@ -210,11 +216,10 @@ int Soundfont::collectZonesLazy(const sf2::Preset& preset, int key, int velocity
     // Iterate preset bags
     for (uint16_t b = pBagStart; b < pBagEnd && b < pbagCount; b++) {
         sf2::Zone pZone;
-        if (hasPresetGlobal) {
-            pZone = presetGlobal;
-            pZone.keyLo = 0; pZone.keyHi = 127;
-            pZone.velLo = 0; pZone.velHi = 127;
-        }
+        int16_t presetGen[sf2::genEndOper];
+        bool presetSet[sf2::genEndOper];
+        memcpy(presetGen, globalGen, sizeof(presetGen));
+        memcpy(presetSet, globalSet, sizeof(presetSet));
 
         uint16_t genStart = pbags[b].genNdx;
         uint16_t genEnd = (b + 1 < pbagCount) ? pbags[b + 1].genNdx : (uint16_t)pgenCount;
@@ -229,8 +234,9 @@ int Soundfont::collectZonesLazy(const sf2::Preset& preset, int key, int velocity
                 pZone.velHi = pgens[g].genAmount.range.hi;
             } else if (gen == sf2::genInstrument) {
                 pZone.instrumentIndex = pgens[g].genAmount.shAmount;
-            } else {
-                sf2::SF2Parser::applyGenerator(pZone, gen, pgens[g].genAmount.shAmount);
+            } else if (gen < sf2::genEndOper) {
+                presetGen[gen] = pgens[g].genAmount.shAmount;
+                presetSet[gen] = true;
             }
         }
 
@@ -304,6 +310,9 @@ int Soundfont::collectZonesLazy(const sf2::Preset& preset, int key, int velocity
             if (key < iZone.keyLo || key > iZone.keyHi) continue;
             if (velocity < iZone.velLo || velocity > iZone.velHi) continue;
             if (count >= maxCount) return count;
+            for (uint16_t gen = 0; gen < sf2::genEndOper; gen++) {
+                if (presetSet[gen]) sf2::SF2Parser::addPresetGenerator(iZone, gen, presetGen[gen]);
+            }
             result[count++] = iZone;
         }
     }
