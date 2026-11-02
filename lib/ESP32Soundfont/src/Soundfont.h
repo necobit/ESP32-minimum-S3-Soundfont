@@ -138,11 +138,6 @@ public:
     /// フォールバックが効いているかの確認用。
     const char* getResolvedPresetName(uint8_t ch) const;
 
-    /// コーラス出力をリバーブへ送る量 (0.0-1.0、既定0.0=送らない)。
-    /// GS/XG実機の「Chorus Send Level To Reverb」相当。
-    /// 0より大きくすると「コーラスのかかった音にリバーブ」が成立する。
-    void setChorusToReverb(float lv) { chorusToReverb_ = (lv < 0.0f) ? 0.0f : (lv > 1.0f ? 1.0f : lv); }
-    float getChorusToReverb() const { return chorusToReverb_; }
 
     /// SF2のゾーン別リバーブセンド率(gen16)をどれだけ適用するか。
     /// 0.0 = 無視してCC#91だけで決める（既定。音色間のばらつきが消える）
@@ -150,10 +145,17 @@ public:
     void setZoneSendMix(float m) { zoneSendMix_ = (m < 0.0f) ? 0.0f : (m > 1.0f ? 1.0f : m); }
     float getZoneSendMix() const { return zoneSendMix_; }
 
-    /// ドライ（原音）のレベル。既定1.0。
+    // 出力段の既定値（resetAll / GM System On でここへ戻る）。
+    // ドライとウェットは 2026-11-02 に実機で聴いて決めた値（旧CC換算で CC#89=34 / CC#90=8、
+    // CC#91=90 で確認）。ウェット/ドライ比 0.94（-0.5dB）。
+    static constexpr float kDefaultDryLevel  = 0.535f;
+    static constexpr float kDefaultReverbWet = 0.504f;
+    static constexpr float kDefaultRoomSize  = 1.25f;   // RT60 約2.9秒
+
+    /// ドライ（原音）のレベル。既定 kDefaultDryLevel。
     /// リバーブを深くしたいときは wet を上げるだけだと最終ミックスでクリップするため、
     /// ここを下げてドライ/ウェットのバランスを取る。
-    void setDryLevel(float lv) { dryLevel_ = (lv < 0.0f) ? 0.0f : (lv > 2.0f ? 2.0f : lv); }
+    void setDryLevel(float lv) { dryLevel_ = (lv < 0.0f) ? 0.0f : (lv > 8.0f ? 8.0f : lv); }
     float getDryLevel() const { return dryLevel_; }
 
     // ---- Master volume ----
@@ -197,9 +199,8 @@ private:
     bool loaded_ = false;
     float masterVolume_ = 1.0f;  // 0.0-16.0 (-inf〜+24dB)
     float maxReleaseSec_ = 3.0f; // リリースタイム上限
-    float dryLevel_ = 1.0f;      // ドライ(原音)のレベル
+    float dryLevel_ = kDefaultDryLevel;  // ドライ(原音)のレベル
     float zoneSendMix_ = 0.0f;   // SF2のゾーン別センド率の適用量
-    float chorusToReverb_ = 0.0f; // コーラス→リバーブのセンド量
     bool effectsEnabled_ = false; // reverb/chorus (disabled by default, CPU-heavy)
 
     // Mix buffers (内蔵バス。追加バスは呼び出し側が持つ)

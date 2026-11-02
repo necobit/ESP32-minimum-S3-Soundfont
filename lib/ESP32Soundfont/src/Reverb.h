@@ -47,6 +47,7 @@ public:
     void process(float* left, float* right, uint32_t numFrames);
 
     void setRoomSize(float size);  // 0.0-1.0: 遅延バッファ長 / 1.0-3.0: フィードバック増強で残響をさらに延長
+    float getRoomSize() const { return roomSize_; }
     void setDamping(float damp);   // 0.0-1.0 → バンドパス中心周波数（高いほど暗い響き）
     void setBandwidth(float oct);  // バンドパス帯域幅(オクターブ, 0.5-6.0)。広いほど低域・高域まで響く
     void setWet(float wet);        // 0.0-8.0 → リバーブ出力レベル（クリップ注意）
@@ -71,6 +72,7 @@ private:
     uint32_t scratchSize_ = 0;
 
     float sampleRate_ = 48000.0f;
+    float roomSize_ = 0.6f;        // setRoomSize に渡した値（クランプ後）
     float time_ = 0.64f;           // 0.11-1.0
     float gStretch_ = 1.0f;        // 1.0-3.0 残響時間の倍率(コムのフィードバック係数を g^(1/x) に引き上げる)
     float level_ = 1.0f;

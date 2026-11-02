@@ -43,7 +43,7 @@ ESP32Soundfont synth;
 static volatile uint32_t g_renderPeakUs = 0;
 static volatile uint32_t g_renderLastUs = 0;
 static volatile float    g_reverbWidth = REVERB_WIDTH;
-static volatile float    g_reverbWet = 2.0f;
+static volatile float    g_reverbWet = Soundfont::kDefaultReverbWet;
 static volatile float    g_maxReleaseSec = 3.0f;
 
 // MIDIイベントの逐次ログ。コンソールと同じUARTを共有していて
@@ -134,7 +134,7 @@ static void resetAllToDefaults(const char* why) {
     synth.resetAll();
     synth.getReverb().setWidth(REVERB_WIDTH);
     g_reverbWidth = REVERB_WIDTH;
-    g_reverbWet = 2.0f;
+    g_reverbWet = Soundfont::kDefaultReverbWet;
     g_maxReleaseSec = 3.0f;
     g_renderPeakUs = 0;
     Serial.printf("[reset] %s -> 全チャンネル/出力段を初期値へ (reverb width=%.2f)\n",
@@ -199,28 +199,28 @@ static void processMidiByte(uint8_t b) {
                 synth.setZoneSendMix(m);
                 Serial.printf("[mix] zoneSendMix=%.2f\n", (double)m);
             }
-            if (midiData[0] == 86) {            // コーラス→リバーブ送り
-                float lv = midiData[1] / 127.0f;
-                synth.setChorusToReverb(lv);
-                Serial.printf("[mix] chorus->reverb=%.2f\n", (double)lv);
-            }
             if (midiData[0] == 87) {            // マスターボリューム 64=0dB, ±24dB
                 float v = powf(2.0f, (midiData[1] - 64) / 16.0f);
                 synth.setMasterVolume(v);
                 Serial.printf("[mix] master=%.2f (%+.1f dB)\n",
                               (double)v, (double)(20.0f * log10f(v)));
             }
-            if (midiData[0] == 89) {            // ドライレベル 0.0-2.0, 64=1.0
-                synth.setDryLevel(midiData[1] / 63.5f);
-                Serial.printf("[mix] dry=%.2f wet=%.2f\n",
-                              (double)synth.getDryLevel(), (double)g_reverbWet);
+            if (midiData[0] == 89) {            // ドライレベル 64=既定, 16刻みで±6dB, 0=無音
+                synth.setDryLevel(midiData[1] == 0 ? 0.0f :
+                    Soundfont::kDefaultDryLevel * powf(2.0f, (midiData[1] - 64) / 16.0f));
+                Serial.printf("[mix] dry=%.3f (%+.1f dB) wet=%.3f\n",
+                              (double)synth.getDryLevel(),
+                              (double)(midiData[1] ? (midiData[1] - 64) * 6.0206f / 16.0f : -INFINITY),
+                              (double)g_reverbWet);
             }
-            if (midiData[0] == 90) {            // リバーブ ウェットゲイン 0.0-8.0
-                float w = midiData[1] / 127.0f * 8.0f;
+            if (midiData[0] == 90) {            // リバーブ ウェットゲイン 64=既定, 16刻みで±6dB, 0=無音
+                float w = (midiData[1] == 0) ? 0.0f :
+                    Soundfont::kDefaultReverbWet * powf(2.0f, (midiData[1] - 64) / 16.0f);
                 synth.getReverb().setWet(w);
                 g_reverbWet = w;
-                Serial.printf("[mix] dry=%.2f wet=%.2f\n",
-                              (double)synth.getDryLevel(), (double)w);
+                Serial.printf("[mix] dry=%.3f wet=%.3f (%+.1f dB)\n",
+                              (double)synth.getDryLevel(), (double)w,
+                              (double)(midiData[1] ? (midiData[1] - 64) * 6.0206f / 16.0f : -INFINITY));
             }
             if (midiData[0] == 94) {            // リリースタイム上限 0.05-3.0s
                 float sec = 0.05f * powf(60.0f, midiData[1] / 127.0f);
@@ -235,6 +235,13 @@ static void processMidiByte(uint8_t b) {
                 g_reverbWidth = w;
                 g_renderPeakUs = 0;
                 Serial.printf("[rvb] width=%.2f (peak hold cleared)\n", (double)w);
+            }
+            if (midiData[0] == 102) {           // リバーブの長さ(ルームサイズ) 64=既定, 値に比例
+                // 変えるとリバーブのバッファを作り直し、鳴っている残響は途切れる。
+                // 同じ値を送り直したときは何もしない
+                float rs = Soundfont::kDefaultRoomSize * midiData[1] / 64.0f;
+                if (rs != synth.getReverb().getRoomSize()) synth.getReverb().setRoomSize(rs);
+                Serial.printf("[rvb] room=%.2f\n", (double)synth.getReverb().getRoomSize());
             }
             if (midiData[0] == 120 || midiData[0] == 123) g_renderPeakUs = 0;
             synth.controlChange(ch, midiData[0], midiData[1]);
@@ -334,8 +341,9 @@ static void printInfo() {
     Serial.printf("i2s: BCK=%d LRCK=%d DOUT=%d (PCM5102A, MCLK未使用)\n",
                   I2S_BCK_PIN, I2S_LRCK_PIN, I2S_DOUT_PIN);
     Serial.printf("midi: UART1 RX=%d TX=%d @%d\n", MIDI_RX_PIN, MIDI_TX_PIN, MIDI_BAUD);
-    Serial.printf("reverb: width=%.2f wet=%.2f | master=%.2f\n",
-                  (double)g_reverbWidth, (double)g_reverbWet, (double)synth.getMasterVolume());
+    Serial.printf("reverb: room=%.2f width=%.2f wet=%.2f | master=%.2f\n",
+                  (double)synth.getReverb().getRoomSize(), (double)g_reverbWidth,
+                  (double)g_reverbWet, (double)synth.getMasterVolume());
     Serial.printf("keys: ? =情報  d =MIDIログ(%s)  t =テストノート  x =全音停止  "
                   "m =1コア/2コア切替  R =初期化  r =再起動\n", g_midiLog ? "ON" : "OFF");
     Serial.println("SysEx: GM System On (F0 7E 7F 09 01 F7) でも初期化できる");

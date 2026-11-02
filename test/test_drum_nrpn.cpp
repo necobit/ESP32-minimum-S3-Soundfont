@@ -43,7 +43,7 @@ int main(int, char** argv) {
     check(fabs(db(c.l + c.r, c0.l + c0.r)) < 0.01, "他のノート(40)は変わらない", db(c.l+c.r, c0.l+c0.r), 0);
     s->controlChange(D, 121, 0); s->controlChange(D, 91, 0); Out e = hit(*s, D, K);
     check(fabs(db(e.l + e.r, b.l + b.r)) < 0.01, "CC121 では消えない", db(e.l+e.r, b.l+b.r), 0);
-    s->resetAll(); s->controlChange(D, 91, 0); Out h = hit(*s, D, K);
+    s->resetAll(); s->setDryLevel(1.0f); s->controlChange(D, 91, 0); Out h = hit(*s, D, K);   // resetAll はドライも既定(0.535)へ戻すので mk() と同じ 1.0 にそろえる
     check(fabs(db(h.l + h.r, a.l + a.r)) < 0.01, "resetAll で元に戻る", db(h.l+h.r, a.l+a.r), 0);
     nrpn(*s, 0, 0x1A, 60, 10); s->controlChange(0, 91, 0); s->programChange(0, 0); Out m0 = hit(*s, 0, 60);
     auto* t = mk(1.0f); t->controlChange(0, 91, 0); t->programChange(0, 0); Out m1 = hit(*t, 0, 60); delete t;

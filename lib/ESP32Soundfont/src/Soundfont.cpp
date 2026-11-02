@@ -610,17 +610,17 @@ void Soundfont::allSoundOff(uint8_t channel) {
 // エフェクトの既定設定。begin() と resetAll() の両方から呼ぶことで
 // 初期値が二重管理にならないようにしている。
 void Soundfont::applyDefaultEffectSettings() {
-    reverb_.setRoomSize(1.5f);   // 1.0超はフィードバック増強で残響延長(RT60約3.4秒相当)
+    reverb_.setRoomSize(kDefaultRoomSize);   // 1.0超はフィードバック増強で残響延長。CC#102 で変えられる
     reverb_.setDamping(0.6f);    // バンドパス約2.2kHz中心
     reverb_.setBandwidth(4.0f);  // 帯域幅4oct: -3dB点が約550Hz〜8.8kHz、低域まで響かせる
     // wet: リバーブのウェットゲイン。
     // setZoneSendMix の既定が0(SF2のゾーン別センド率を無視しCC#91だけで決める)
-    // なので、CC#91=127 での実効センドは100%になる。この前提での実測ドライ比
-    // (持続音・単音・ウェット単独とドライ単独を同条件で比較):
-    //   wet=1.0 -> オルガン-8.3dB / ストリングス-6.0dB / バイオリン-10.4dB
-    //   wet=2.0 -> オルガン-2.4dB / ストリングス-0.6dB / バイオリン-4.4dB
-    // 音色間の差はバンドパス(中心2.2kHz)による音域差ぶんで約4dB。
-    reverb_.setWet(2.0f);
+    // なので、CC#91=127 での実効センドは100%になる。既定値(dry 0.535 / wet 0.504 / room 1.25)
+    // での GeneralUser GS の実測リバーブ/ドライ比 (持続音・単音・ウェット単独とドライ単独を比較):
+    //   CC#91=90  -> オルガン-15.5dB / ストリングス-10.5dB / バイオリン-7.8dB
+    //   CC#91=127 -> オルガン-12.5dB / ストリングス-7.5dB  / バイオリン-4.8dB
+    // 音色間の差はバンドパス(中心2.2kHz)による音域差ぶん。
+    reverb_.setWet(kDefaultReverbWet);
     reverb_.setWidth(0.8f);      // ステレオ幅(0.0=モノラル)。モノラル出力のハードでは0推奨
 
     chorus_.setRate(1.0f);
@@ -642,9 +642,8 @@ void Soundfont::resetAll() {
         for (int k = 0; k < 128; k++) drumParams_[ch][k] = DrumNoteParams();
 
     masterVolume_ = 1.0f;
-    dryLevel_ = 1.0f;
+    dryLevel_ = kDefaultDryLevel;
     zoneSendMix_ = 0.0f;
-    chorusToReverb_ = 0.0f;
     setMaxReleaseTime(3.0f);
 
     applyDefaultEffectSettings();
@@ -833,9 +832,6 @@ void Soundfont::prepareRender(uint32_t numFrames) {
             if (chReverbMix_[ch] > 0.0f) needReverb_ = true;
             if (chChorusMix_[ch] > 0.0f) needChorus_ = true;
         }
-        // コーラス出力をリバーブへ送る場合、直接のリバーブセンドが0でも
-        // リバーブ側のバッファを用意しておく必要がある
-        if (needChorus_ && chorusToReverb_ > 0.0f) needReverb_ = true;
         if (needReverb_ || reverbTailFrames_ > 0) {
             memset(bus_.rvbL, 0, numFrames * sizeof(float));
             memset(bus_.rvbR, 0, numFrames * sizeof(float));
@@ -986,21 +982,17 @@ void Soundfont::finishRender(int16_t* stereoBuffer, uint32_t numFrames,
         }
     }
 
-    // コーラス出力をリバーブ入力へ加算 (GS の Chorus Send Level To Reverb 相当)。
-    // 直接のリバーブセンドが無くてもコーラス経由で鳴るよう、テールもここで維持する。
-    bool chorusToRvb = doChorus && chorusToReverb_ > 0.0f;
-    if (chorusToRvb) anyReverbData = true;
-
-    if (anyReverbData) reverbTailFrames_ = (uint32_t)(sampleRate_ * 5.0f);
+    // リバーブとコーラスは並列。リバーブにはボイスの原音（CC#91 の送り）だけが入る
+    // 最後の送りから残響が消えるまで処理を続ける。RT60 はルームサイズ1.0あたり約2.3秒
+    // (ルーム2.48で約5.7秒)なので、余裕を見て 2.6秒/ルーム、最低5秒
+    if (anyReverbData) {
+        float tailSec = 2.6f * reverb_.getRoomSize();
+        if (tailSec < 5.0f) tailSec = 5.0f;
+        reverbTailFrames_ = (uint32_t)(sampleRate_ * tailSec);
+    }
     bool doReverb = useEffects && reverbTailFrames_ > 0;
 
     if (doReverb) {
-        if (chorusToRvb) {
-            for (uint32_t i = 0; i < numFrames; i++) {
-                rvbL[i] += chrL[i] * chorusToReverb_;
-                rvbR[i] += chrR[i] * chorusToReverb_;
-            }
-        }
         reverb_.process(rvbL, rvbR, numFrames);
         if (!anyReverbData) {
             reverbTailFrames_ = (reverbTailFrames_ > numFrames)

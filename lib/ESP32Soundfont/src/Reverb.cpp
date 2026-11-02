@@ -538,6 +538,7 @@ void Reverb::process(float* left, float* right, uint32_t numFrames) {
 void Reverb::setRoomSize(float size) {
     if (size < 0.0f) size = 0.0f;
     if (size > 3.0f) size = 3.0f;
+    roomSize_ = size;
     // 1.0まで: 遅延バッファ長で調整 / 1.0超: フィードバック増強で残響を延長
     float t = (size < 1.0f) ? size : 1.0f;
     time_ = 0.11f + t * 0.89f;
