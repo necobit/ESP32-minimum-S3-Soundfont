@@ -24,6 +24,11 @@ public:
     void setParameters(int16_t delay, int16_t attack, int16_t hold,
                        int16_t decay, int16_t sustain, int16_t release,
                        int keynumToHold = 0, int keynumToDecay = 0, int key = 60);
+    /// モジュレーションエンベロープ用。sustain は 0.1% 単位の減少量（0=1.0, 1000=0.0）。
+    /// ディケイ/リリースの時間は 0〜1.0 を全部動く時間として扱う（SF2 2.04 §8.1.3）
+    void setModParameters(int16_t delay, int16_t attack, int16_t hold,
+                          int16_t decay, int16_t sustain, int16_t release,
+                          int keynumToHold, int keynumToDecay, int key);
     void noteOn();
     void noteOff();
     // 音色のリリースタイムを無視して指定サンプル数でフェードアウトする
@@ -59,6 +64,7 @@ private:
     float decayRate_ = 0.0f;
     float releaseRate_ = 0.0f;
     float maxReleaseSec_ = 3.0f;
+    bool linear_ = false;   // setModParameters で設定したとき true
 };
 
 // Single voice - renders one sounding note
@@ -156,6 +162,8 @@ private:
 
     // Envelope
     Envelope volEnv_;
+    Envelope modEnv_;           // modEnvToPitch_ != 0 のときだけ進める
+    float modEnvToPitch_ = 0.0f; // セント（modEnv の値 1.0 のときのピッチ変化）
 
     uint16_t exclusiveClass_ = 0;
     float sampleRate_ = 44100.0f;

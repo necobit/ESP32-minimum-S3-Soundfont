@@ -498,6 +498,8 @@ void SF2Parser::applyGenerator(Zone& zone, uint16_t gen, int16_t amount) {
         case genDecayModEnv:             zone.modEnvDecay = amount; break;
         case genSustainModEnv:           zone.modEnvSustain = amount; break;
         case genReleaseModEnv:           zone.modEnvRelease = amount; break;
+        case genKeynumToModEnvHold:      zone.keynumToModEnvHold = amount; break;
+        case genKeynumToModEnvDecay:     zone.keynumToModEnvDecay = amount; break;
         case genModEnvToPitch:           zone.modEnvToPitchVal = amount; break;
         case genModEnvToFilterFc:        zone.modEnvToFilterFcVal = amount; break;
 
@@ -554,6 +556,8 @@ void SF2Parser::addPresetGenerator(Zone& zone, uint16_t gen, int16_t amount) {
         case genDecayModEnv:             zone.modEnvDecay = addClamp16(zone.modEnvDecay, amount); break;
         case genSustainModEnv:           zone.modEnvSustain = addClamp16(zone.modEnvSustain, amount); break;
         case genReleaseModEnv:           zone.modEnvRelease = addClamp16(zone.modEnvRelease, amount); break;
+        case genKeynumToModEnvHold:      zone.keynumToModEnvHold = addClamp16(zone.keynumToModEnvHold, amount); break;
+        case genKeynumToModEnvDecay:     zone.keynumToModEnvDecay = addClamp16(zone.keynumToModEnvDecay, amount); break;
         case genModEnvToPitch:           zone.modEnvToPitchVal = addClamp16(zone.modEnvToPitchVal, amount); break;
         case genModEnvToFilterFc:        zone.modEnvToFilterFcVal = addClamp16(zone.modEnvToFilterFcVal, amount); break;
 

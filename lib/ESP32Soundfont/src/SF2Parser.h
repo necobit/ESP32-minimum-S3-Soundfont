@@ -47,6 +47,8 @@ struct Zone {
     int16_t modEnvDecay = -12000;
     int16_t modEnvSustain = 0;
     int16_t modEnvRelease = -12000;
+    int16_t keynumToModEnvHold = 0;
+    int16_t keynumToModEnvDecay = 0;
     int16_t modEnvToPitchVal = 0;
     int16_t modEnvToFilterFcVal = 0;
 

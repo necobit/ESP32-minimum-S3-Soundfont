@@ -27,6 +27,7 @@ float Envelope::timecentsToSamples(int16_t tc) {
 void Envelope::setParameters(int16_t delay, int16_t attack, int16_t hold,
                              int16_t decay, int16_t sustain, int16_t release,
                              int keynumToHold, int keynumToDecay, int key) {
+    linear_ = false;
     int16_t adjustedHold = hold + (int16_t)((key - 60) * keynumToHold);
     int16_t adjustedDecay = decay + (int16_t)((key - 60) * keynumToDecay);
 
@@ -56,6 +57,17 @@ void Envelope::setParameters(int16_t delay, int16_t attack, int16_t hold,
     releaseRate_ = 1.0f / (float)releaseSamples_;
 }
 
+void Envelope::setModParameters(int16_t delay, int16_t attack, int16_t hold,
+                                int16_t decay, int16_t sustain, int16_t release,
+                                int keynumToHold, int keynumToDecay, int key) {
+    setParameters(delay, attack, hold, decay, 0, release, keynumToHold, keynumToDecay, key);
+    linear_ = true;
+    if (sustain < 0) sustain = 0;
+    if (sustain > 1000) sustain = 1000;
+    sustainLevel_ = 1.0f - sustain / 1000.0f;
+    decayRate_ = 1.0f / (float)decaySamples_;
+}
+
 void Envelope::noteOn() {
     stage_ = (delaySamples_ > 0) ? DELAY : ATTACK;
     stageCounter_ = 0;
@@ -66,7 +78,7 @@ void Envelope::noteOff() {
     if (stage_ != IDLE && stage_ != FINISHED) {
         stage_ = RELEASE;
         stageCounter_ = 0;
-        releaseRate_ = level_ / (float)releaseSamples_;
+        releaseRate_ = (linear_ ? 1.0f : level_) / (float)releaseSamples_;
         if (releaseRate_ <= 0.0f) releaseRate_ = 0.001f;
     }
 }
@@ -329,10 +341,24 @@ void Voice::activate(const sf2::SoundFont& sf, const sf2::Zone& zone,
         zone.keynumToVolEnvHold, zone.keynumToVolEnvDecay, effectiveKey
     );
     volEnv_.noteOn();
+
+    // モジュレーションエンベロープ → ピッチ。GeneralUser GS の Ocarina などは
+    // coarseTune で下げたサンプルをこれで戻して正しい音程にしている（サステイン中も効く）
+    modEnvToPitch_ = (float)zone.modEnvToPitchVal;
+    if (modEnvToPitch_ != 0.0f) {
+        modEnv_.init(sampleRate_);
+        modEnv_.setModParameters(
+            zone.modEnvDelay, zone.modEnvAttack, zone.modEnvHold,
+            zone.modEnvDecay, zone.modEnvSustain, zone.modEnvRelease,
+            zone.keynumToModEnvHold, zone.keynumToModEnvDecay, effectiveKey
+        );
+        modEnv_.noteOn();
+    }
 }
 
 void Voice::noteOff() {
     volEnv_.noteOff();
+    if (modEnvToPitch_ != 0.0f) modEnv_.noteOff();
 }
 
 void Voice::fastRelease() {
@@ -399,15 +425,18 @@ void Voice::render(float* left, float* right, uint32_t numFrames,
             goto done;
         }
 
-        // Portamento: チャンク単位(約1.3ms)でピッチオフセットを更新
-        if (portaStep_ != 0.0f) {
-            effectiveInc = (portaCents_ != 0.0f)
-                ? baseInc * exp2f(portaCents_ * (1.0f / 1200.0f))
+        // Portamento / modEnv→ピッチ: チャンク単位(約1.3ms)でピッチオフセットを更新
+        if (portaStep_ != 0.0f || modEnvToPitch_ != 0.0f) {
+            float cents = portaCents_;
+            if (modEnvToPitch_ != 0.0f) cents += modEnvToPitch_ * modEnv_.processBlock(chunk);
+            effectiveInc = (cents != 0.0f)
+                ? baseInc * exp2f(cents * (1.0f / 1200.0f))
                 : baseInc;
             incIdx = (uint32_t)effectiveInc;
             incFrc = (uint16_t)((effectiveInc - incIdx) * 65536.0f);
             inc64 = ((uint64_t)incIdx << 16) | incFrc;
-
+        }
+        if (portaStep_ != 0.0f) {
             if (portaCents_ > 0.0f) {
                 portaCents_ -= portaStep_ * (float)chunk;
                 if (portaCents_ < 0.0f) portaCents_ = 0.0f;

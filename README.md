@@ -128,8 +128,12 @@ TimGM6mb の入手元は MuseScore（musescore-old の `mscore/share/sound/TimGM
 - ライセンス: `data/GeneralUser-GS_LICENSE.txt`。自分の音楽制作には商用も含めて制限なし、
   ソフトへの組み込み・改変も可。TimGM6mb（GPL-2）と違い、鳴らした音の扱いが明記されている
 - エンジン側の制約（前版と同じ。PC版ソフトシンセで聴き比べ済み）
-  - フィルタ・モジュレーションエンベロープ・LFOのジェネレータは読むだけで使っていない
+  - フィルタ・LFOのジェネレータは読むだけで使っていない
     （GeneralUser GS はフィルタを多用しているので、本来より明るめに鳴る）
+  - モジュレーションエンベロープはピッチ（modEnvToPitch）にだけ使う。フィルタ（modEnvToFilterFc）には使わない。
+    GeneralUser GS は coarseTune で下げたサンプルを modEnvToPitch で戻して音程を合わせている音色がある
+    （Ocarina、Bagpipes、効果音の Helicopter / Car-Pass / Starship、SFX・CM-64 キットの一部）。
+    以前は modEnv を無視していたため、Ocarina が完全5度低く鳴っていた（2026-11-02 修正、`test/test_modenv_pitch.cpp`）
   - バンクは `(CC0<<7)|CC32`。GSのバリエーション音色（CC0=8など）は bank 0 にフォールバックする
 - RAM: サンプルヘッダ（shdr）だけRAMへコピーする。TimGM6mb 23.9KB → GeneralUser GS 42.3KB
 
