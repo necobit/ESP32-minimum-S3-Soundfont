@@ -29,6 +29,7 @@ Soundfont::~Soundfont() {
 bool Soundfont::begin(float sampleRate, int maxPolyphony) {
     sampleRate_   = sampleRate;
     maxPolyphony_ = maxPolyphony;
+    voiceLimit_ = maxPolyphony;
 
     delete[] voices_;
     voices_ = new Voice[maxPolyphony];
@@ -323,11 +324,68 @@ int Soundfont::collectZonesLazy(const sf2::Preset& preset, int key, int velocity
 // Voice allocation
 // ============================================================
 
+int Soundfont::countSoundingVoices() const {
+    int n = 0;
+    for (int i = 0; i < maxPolyphony_; i++)
+        if (voices_[i].isActive() && !voices_[i].isShedding()) n++;
+    return n;
+}
+
+void Soundfont::adaptPolyphony(uint32_t renderUs, uint32_t budgetUs) {
+    if (budgetUs == 0) return;
+    if (shedHold_ > 0) {   // 止めたボイスのフェードアウトが終わるのを待つ
+        shedHold_--;
+        return;
+    }
+    if (renderUs > budgetUs * kLoadHigh) {
+        lowLoadBlocks_ = 0;
+        int sounding = countSoundingVoices();
+        if (sounding <= kMinVoiceLimit) return;
+        // 1ボイスあたりの時間（エフェクト等の固定分も含むので多めに出る＝控えめに減らす）から、
+        // kLoadTarget に収めるために止める数を見積もる。足りなければ待ち時間のあとでまた減らす。
+        // このブロックで計算したのはフェード中も含む全ボイスなので、それで割る
+        int rendered = getActiveVoiceCount();
+        float perVoice = (float)renderUs / (float)(rendered > 0 ? rendered : 1);
+        int n = (int)ceilf(((float)renderUs - budgetUs * kLoadTarget) / perVoice);
+        if (n < 1) n = 1;
+        int limit = sounding - n;
+        if (limit < kMinVoiceLimit) limit = kMinVoiceLimit;
+        voiceLimit_ = limit;
+        // 止める順: リリース中の小さいもの → 発音中の小さいもの
+        for (int k = sounding - limit; k > 0; k--) {
+            Voice* victim = nullptr;
+            float quietest = 2.0f;
+            for (int pass = 0; pass < 2 && !victim; pass++) {
+                for (int i = 0; i < maxPolyphony_; i++) {
+                    Voice& v = voices_[i];
+                    if (!v.isActive() || v.isShedding()) continue;
+                    if (pass == 0 && !v.isReleasing()) continue;
+                    float lv = v.getEnvLevel();
+                    if (lv < quietest) { quietest = lv; victim = &v; }
+                }
+            }
+            if (!victim) break;
+            victim->shed();
+        }
+        shedHold_ = kShedHoldBlocks;
+    } else if (renderUs < budgetUs * kLoadLow) {
+        if (voiceLimit_ < maxPolyphony_ && ++lowLoadBlocks_ >= kLimitRecoverBlocks) {
+            voiceLimit_++;
+            lowLoadBlocks_ = 0;
+        }
+    } else {
+        lowLoadBlocks_ = 0;
+    }
+}
+
 Voice* Soundfont::allocateVoice(uint8_t channel, uint8_t key) {
-    // 1) 空きボイス
-    for (int i = 0; i < maxPolyphony_; i++) {
-        if (!voices_[i].isActive())
-            return &voices_[i];
+    // 1) 空きボイス。ただし CPU 負荷で上限を下げているときは、上限に達していれば
+    //    空きがあっても使わず、下の規則で奪う
+    if (voiceLimit_ >= maxPolyphony_ || countSoundingVoices() < voiceLimit_) {
+        for (int i = 0; i < maxPolyphony_; i++) {
+            if (!voices_[i].isActive())
+                return &voices_[i];
+        }
     }
 
     // 2) リリース中のうち「一番小さく鳴っているもの」を奪う。
@@ -335,8 +393,9 @@ Voice* Soundfont::allocateVoice(uint8_t channel, uint8_t key) {
     //    鳴り始めたばかりの余韻を切ってしまい、ブツッと聞こえる。
     Voice* victim = nullptr;
     float quietest = 2.0f;
+    // 発音中のボイスだけから選ぶ（CPU負荷で上限を下げているときは空きボイスが残っている）
     for (int i = 0; i < maxPolyphony_; i++) {
-        if (!voices_[i].isReleasing()) continue;
+        if (!voices_[i].isActive() || !voices_[i].isReleasing()) continue;
         float lv = voices_[i].getEnvLevel();
         if (lv < quietest) { quietest = lv; victim = &voices_[i]; }
     }
@@ -345,6 +404,7 @@ Voice* Soundfont::allocateVoice(uint8_t channel, uint8_t key) {
     if (!victim) {
         quietest = 2.0f;
         for (int i = 0; i < maxPolyphony_; i++) {
+            if (!voices_[i].isActive()) continue;
             float lv = voices_[i].getEnvLevel();
             if (lv < quietest) { quietest = lv; victim = &voices_[i]; }
         }
@@ -559,7 +619,9 @@ void Soundfont::controlChange(uint8_t channel, uint8_t cc, uint8_t value) {
                 }
             }
             break;
+        case 71:  channels_[channel].resonance = value; break;
         case 72:  channels_[channel].releaseTimeAdj = (int8_t)(value - 64); break;
+        case 74:  channels_[channel].brightness = value; break;
         case 73:  channels_[channel].attackTimeAdj  = (int8_t)(value - 64); break;
         case 75:  channels_[channel].decayTimeAdj   = (int8_t)(value - 64); break;
         case 91:  channels_[channel].reverbLevel = value; break;
@@ -630,6 +692,9 @@ void Soundfont::applyDefaultEffectSettings() {
 
 void Soundfont::resetAll() {
     for (int i = 0; i < maxPolyphony_; i++) voices_[i].kill();
+    voiceLimit_ = maxPolyphony_;
+    lowLoadBlocks_ = 0;
+    shedHold_ = 0;
 
     // resetAllControllers はモード・バンク・プログラムを保持するが、
     // こちらは文字通り初期状態へ戻す
@@ -886,6 +951,9 @@ void Soundfont::renderVoices(RenderBus& bus, uint32_t numFrames, int part, int n
             if (!voicePending_[first] || voices_[first].getChannel() != ch) continue;
             const float rvbSend = voiceRvbSend_[first];
             const float chrSend = voiceChrSend_[first];
+            // CC#74 / CC#71 は SF2 の値への相対量（GS の TVF Cutoff / Resonance と同じ番号）
+            const float cutoffOfs = (channels_[ch].brightness - 64) * kCutoffCentsPerStep;
+            const float qOfs = (channels_[ch].resonance - 64) * kResonanceCbPerStep;
 
             memset(bus.tmpL, 0, numFrames * sizeof(float));
             memset(bus.tmpR, 0, numFrames * sizeof(float));
@@ -897,7 +965,8 @@ void Soundfont::renderVoices(RenderBus& bus, uint32_t numFrames, int part, int n
                                   chGain_[ch], pitchRatios_[ch],
                                   chPanL_[ch], chPanR_[ch],
                                   nullptr, nullptr, 0.0f,
-                                  nullptr, nullptr, 0.0f);
+                                  nullptr, nullptr, 0.0f,
+                                  cutoffOfs, qOfs);
             }
 
             // 作業バッファをドライ/リバーブ/コーラスへ振り分ける（1パスで）

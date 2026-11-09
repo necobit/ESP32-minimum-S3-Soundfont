@@ -84,6 +84,10 @@ public:
     void noteOff();
     /// モノモード/レガートグライドの旧ノート消音用: 約15msでクリックレスに消す
     void fastRelease();
+    /// CPU負荷で止める: 小さい音ならすぐ止め、それ以外は約10msでフェードアウトする
+    void shed();
+    /// shed() でフェードアウト中（負荷制御で数えない・二度選ばない）
+    bool isShedding() const { return shedding_; }
     void setMaxReleaseSec(float s) { volEnv_.setMaxReleaseSec(s); }
     void render(float* left, float* right, uint32_t numFrames,
                 float channelGain = 1.0f, float pitchRatio = 1.0f,
@@ -91,7 +95,8 @@ public:
                 float* reverbL = nullptr, float* reverbR = nullptr,
                 float reverbSendLevel = 0.0f,
                 float* chorusL = nullptr, float* chorusR = nullptr,
-                float chorusSendLevel = 0.0f);
+                float chorusSendLevel = 0.0f,
+                float cutoffOffsetCents = 0.0f, float qOffsetCb = 0.0f);
 
     bool isActive() const { return active_; }
     /// 現在のエンベロープ振幅(0.0-1.0)。奪い取り時に「一番小さい音」を選ぶために使う
@@ -118,6 +123,9 @@ public:
     float getChorusSendScale() const { return chrSendScale_; }
 
 private:
+    bool filterNeeded(float cutoffOffsetCents, float qOffsetCb) const;
+    void updateFilter(float cents, float qCb);
+
     inline float interpolateSample(uint32_t index, uint16_t frac) {
         float s0 = (float)sampleData_[index];
         float s1 = (float)sampleData_[index + 1];
@@ -126,6 +134,7 @@ private:
 
     bool active_ = false;
     bool sustained_ = false;
+    bool shedding_ = false;
     int key_ = 0;
     int velocity_ = 0;
     int channel_ = 0;
@@ -162,8 +171,20 @@ private:
 
     // Envelope
     Envelope volEnv_;
-    Envelope modEnv_;           // modEnvToPitch_ != 0 のときだけ進める
+    Envelope modEnv_;           // modEnvActive_ のときだけ進める
+    bool modEnvActive_ = false; // modEnvToPitch_ か modEnvToFc_ が0でない
     float modEnvToPitch_ = 0.0f; // セント（modEnv の値 1.0 のときのピッチ変化）
+
+    // フィルタ（2極ローパス）。fcBase_ は絶対セント、qBase_ は cB（SF2 の値そのまま）
+    float fcBase_ = 13500.0f;
+    float qBase_ = 0.0f;
+    float modEnvToFc_ = 0.0f;   // セント（modEnv の値 1.0 のときのカットオフ変化）
+    bool filterRunning_ = false;
+    float lastFc_ = -1.0e9f;    // 係数を計算したときのカットオフ（変化の検出用）
+    float lastQ_ = -1.0f;
+    float invTwoQ_ = 0.0f, qGain_ = 1.0f;
+    float fb0_ = 0.0f, fna1_ = 0.0f, fna2_ = 0.0f;   // na1 = -a1, na2 = -a2
+    float fs1_ = 0.0f, fs2_ = 0.0f;   // 転置直接形II の状態
 
     uint16_t exclusiveClass_ = 0;
     float sampleRate_ = 44100.0f;

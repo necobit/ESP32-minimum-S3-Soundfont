@@ -2,7 +2,7 @@
  * ESP32-minimum-S3 SoM (無印ESP32-S3 + 外付けQSPIフラッシュ32MB + PCM5102A) - GM Sound Module
  *
  * ESP32-minimum-Soundfont (ESP32-S3-PICO-1版) をこの基板へ移したもの。
- * 違いはフラッシュ容量とSoundFont (GeneralUser GS v2.0.3, 約30.8MB。TimGM6mb も可) のみで、エンジンは同じ。
+ * 違いはフラッシュ容量とSoundFont (既定は TimGM6mb。32MBフラッシュなので GeneralUser GS v2.0.3 約30.8MB も入る) のみで、エンジンは同じ。
  * 16MBを超える領域をmmapするため、platformio.ini の custom_sdkconfig で
  * CONFIG_BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH (ESP-IDF実験的機能) を有効にしている。
  * 画面もボタンも無いので、状態表示と操作はUART0コンソールで行う。
@@ -14,8 +14,8 @@
  *   - MIDI入力は UART1 (RX=GPIO18 / TX=GPIO17) の 31250bps
  *
  * SF2書き込み:
- *   esptool.py --chip esp32s3 --port <port> --baud 460800 \
- *     write_flash 0x120000 data/GeneralUser-GS.sf2   (または data/TimGM6mb.sf2)
+ *   esptool --chip esp32s3 --port <port> --baud 3000000 \
+ *     write-flash --flash-size 32MB 0x120000 data/TimGM6mb.sf2   (esptool v5。手順は README)
  *
  * スレッド安全性:
  *   MIDI受信(loop/Core1) → リングバッファ → audioTask(Core0)でsynth操作
@@ -44,6 +44,8 @@ static volatile uint32_t g_renderPeakUs = 0;
 static volatile uint32_t g_renderLastUs = 0;
 static volatile float    g_reverbWidth = REVERB_WIDTH;
 static volatile float    g_reverbWet = Soundfont::kDefaultReverbWet;
+// CPU負荷に応じた同時発音数の制限。コンソールの 'l' で切り替え（比較測定用。既定ON）
+static volatile bool     g_loadLimit = true;
 static volatile float    g_maxReleaseSec = 3.0f;
 
 // MIDIイベントの逐次ログ。コンソールと同じUARTを共有していて
@@ -291,6 +293,9 @@ void audioTask(void*) {
         unsigned long t0 = micros();
         renderBlock(audioBuf);
         unsigned long renderUs = micros() - t0;
+        // 処理が予算に近づいたら同時発音数を絞る（描画の外なので Core1 のワーカーとは競合しない）
+        if (g_loadLimit) synth.adaptPolyphony(renderUs, (AUDIO_BUF_FRAMES * 1000000UL) / SAMPLE_RATE);
+        else             synth.clearVoiceLimit();
 
         if (renderUs > maxRenderUs) maxRenderUs = renderUs;
         sumRenderUs += renderUs;
@@ -304,13 +309,14 @@ void audioTask(void*) {
                 if (v > peak) peak = v;
             }
             Serial.printf("[perf] %s render avg=%luus max=%luus (budget=%dus) core1=%luus fin=%luus "
-                          "voices=%d rel=%d under=%lu peak=%ld rvb=%d relmax=%.2f\n",
+                          "voices=%d lim=%d rel=%d under=%lu peak=%ld rvb=%d relmax=%.2f\n",
                           g_dualCore ? "2core" : "1core",
                           sumRenderUs / 100, maxRenderUs,
                           (AUDIO_BUF_FRAMES * 1000000) / SAMPLE_RATE,
                           g_dualCore ? (unsigned long)g_workerUs : 0UL,
                           g_dualCore ? (unsigned long)g_finishUs : 0UL,
-                          synth.getActiveVoiceCount(), synth.getReleasingVoiceCount(),
+                          synth.getActiveVoiceCount(), synth.getVoiceLimit(),
+                          synth.getReleasingVoiceCount(),
                           (unsigned long)audio_out_fetch_underruns(), (long)peak,
                           (int)(synth.fetchReverbPeak() * 32767.0f),
                           (double)g_maxReleaseSec);
@@ -345,7 +351,8 @@ static void printInfo() {
                   (double)synth.getReverb().getRoomSize(), (double)g_reverbWidth,
                   (double)g_reverbWet, (double)synth.getMasterVolume());
     Serial.printf("keys: ? =情報  d =MIDIログ(%s)  t =テストノート  x =全音停止  "
-                  "m =1コア/2コア切替  R =初期化  r =再起動\n", g_midiLog ? "ON" : "OFF");
+                  "m =1コア/2コア切替  l =負荷による発音数制限(%s)  R =初期化  r =再起動\n",
+                  g_midiLog ? "ON" : "OFF", g_loadLimit ? "ON" : "OFF");
     Serial.println("SysEx: GM System On (F0 7E 7F 09 01 F7) でも初期化できる");
     Serial.println("このポートへ生MIDIバイト(0x80以上で始まる)を書けば演奏もできる");
 }
@@ -383,6 +390,8 @@ static void handleConsoleByte(uint8_t b) {
                   Serial.println("全音停止"); break;
         case 'm': g_dualCore = !g_dualCore; g_renderPeakUs = 0;
                   Serial.printf("render %s\n", g_dualCore ? "2core" : "1core"); break;
+        case 'l': g_loadLimit = !g_loadLimit;
+                  Serial.printf("負荷による発音数制限 %s\n", g_loadLimit ? "ON" : "OFF（音切れの可能性あり）"); break;
         case 'R': resetAllToDefaults("console 'R'"); break;
         case 'r': Serial.println("restart"); delay(100); ESP.restart(); break;
         default: break;
@@ -410,7 +419,7 @@ void setup() {
     uint8_t hdr[12];
     esp_partition_read(part, 0, hdr, sizeof(hdr));
     if (memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "sfbk", 4) != 0) {
-        Serial.println("ERROR: No SF2 in flash. write_flash 0x120000 data/GeneralUser-GS.sf2 (or data/TimGM6mb.sf2)");
+        Serial.println("ERROR: No SF2 in flash. esptool write-flash --flash-size 32MB 0x120000 data/TimGM6mb.sf2");
         while (true) delay(1000);
     }
     // パーティション全体ではなくSF2の実サイズだけmapする。

@@ -7,6 +7,8 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+static void buildFilterTable(float sampleRate);   // フィルタ係数用の表（下の「フィルタ」節）
+
 // ============================================================
 // Envelope
 // ============================================================
@@ -239,6 +241,7 @@ void Voice::init(float sampleRate) {
     active_ = false;
     sustained_ = false;
     volEnv_.init(sampleRate);
+    buildFilterTable(sampleRate);
 }
 
 void Voice::activate(const sf2::SoundFont& sf, const sf2::Zone& zone,
@@ -248,6 +251,7 @@ void Voice::activate(const sf2::SoundFont& sf, const sf2::Zone& zone,
     sampleRate_ = sampleRate;
     active_ = true;
     sustained_ = false;
+    shedding_ = false;
 
     int effectiveKey = (zone.fixedKey >= 0) ? zone.fixedKey : key;
     int effectiveVel = (zone.fixedVelocity >= 0) ? zone.fixedVelocity : velocity;
@@ -281,6 +285,14 @@ void Voice::activate(const sf2::SoundFont& sf, const sf2::Zone& zone,
     if (loopEnd_ > sf.sampleDataSize)   loopEnd_ = sf.sampleDataSize;
     if (sampleStart_ >= sampleEnd_) { active_ = false; return; }
     if (loopStart_ >= loopEnd_) sampleMode_ = 0;
+
+    // Filter
+    fcBase_ = (float)zone.initialFilterFc;
+    qBase_ = (float)zone.initialFilterQ;
+    filterRunning_ = false;
+    lastFc_ = -1.0e9f;
+    lastQ_ = -1.0f;
+    fs1_ = fs2_ = 0.0f;
 
     // Pitch
     int rootKey = (zone.overridingRootKey >= 0) ? zone.overridingRootKey : shdr.originalPitch;
@@ -342,10 +354,12 @@ void Voice::activate(const sf2::SoundFont& sf, const sf2::Zone& zone,
     );
     volEnv_.noteOn();
 
-    // モジュレーションエンベロープ → ピッチ。GeneralUser GS の Ocarina などは
+    // モジュレーションエンベロープ → ピッチ / カットオフ。GeneralUser GS の Ocarina などは
     // coarseTune で下げたサンプルをこれで戻して正しい音程にしている（サステイン中も効く）
     modEnvToPitch_ = (float)zone.modEnvToPitchVal;
-    if (modEnvToPitch_ != 0.0f) {
+    modEnvToFc_ = (float)zone.modEnvToFilterFcVal;
+    modEnvActive_ = (modEnvToPitch_ != 0.0f) || (modEnvToFc_ != 0.0f);
+    if (modEnvActive_) {
         modEnv_.init(sampleRate_);
         modEnv_.setModParameters(
             zone.modEnvDelay, zone.modEnvAttack, zone.modEnvHold,
@@ -358,11 +372,21 @@ void Voice::activate(const sf2::SoundFont& sf, const sf2::Zone& zone,
 
 void Voice::noteOff() {
     volEnv_.noteOff();
-    if (modEnvToPitch_ != 0.0f) modEnv_.noteOff();
+    if (modEnvActive_) modEnv_.noteOff();
 }
 
 void Voice::fastRelease() {
     volEnv_.quickRelease((uint32_t)(sampleRate_ * 0.015f));
+}
+
+void Voice::shed() {
+    // -50dB 未満は聞こえないのですぐ止める（CPUもすぐ空く）
+    if (volEnv_.getLevel() < 0.003f) {
+        active_ = false;
+        return;
+    }
+    shedding_ = true;
+    volEnv_.quickRelease((uint32_t)(sampleRate_ * 0.010f));
 }
 
 void Voice::applyDrumParams(float gainMul, bool setPan, float panNorm, float rvbMul, float chrMul) {
@@ -379,12 +403,134 @@ void Voice::applyDrumParams(float gainMul, bool setPan, float panNorm, float rvb
 
 // interpolateSample is inline in Voice.h
 
+// ============================================================
+// フィルタ（SF2 2.04 §8.1.3: 2極のレゾナンス付きローパス）
+// ============================================================
+
+// カットオフ(絶対セント)ごとの cos(w0) / sin(w0) の表。係数の更新を三角関数なしで済ませる。
+// 1500〜13500セント（約20Hz〜19.9kHz、SF2の有効範囲）を25セント刻み。
+static constexpr int   kFcTabMin  = 1500;
+static constexpr int   kFcTabMax  = 13500;
+static constexpr int   kFcTabStep = 25;
+static constexpr int   kFcTabSize = (kFcTabMax - kFcTabMin) / kFcTabStep + 1;
+static float s_fcCos[kFcTabSize];
+static float s_fcSin[kFcTabSize];
+static float s_fcTabRate = 0.0f;
+
+static void buildFilterTable(float sampleRate) {
+    if (s_fcTabRate == sampleRate) return;
+    for (int i = 0; i < kFcTabSize; i++) {
+        float hz = 8.176f * powf(2.0f, (kFcTabMin + i * kFcTabStep) / 1200.0f);
+        if (hz > 0.45f * sampleRate) hz = 0.45f * sampleRate;
+        float w0 = 2.0f * (float)M_PI * hz / sampleRate;
+        s_fcCos[i] = cosf(w0);
+        s_fcSin[i] = sinf(w0);
+    }
+    s_fcTabRate = sampleRate;
+}
+
+bool Voice::filterNeeded(float cutoffOffsetCents, float qOffsetCb) const {
+    // カットオフが上限のままでレゾナンスも無いなら、フィルタは素通しと同じなので計算しない。
+    // modEnv でカットオフが下がる（負の量）ときだけは必要
+    return (fcBase_ + cutoffOffsetCents < (float)kFcTabMax) ||
+           (qBase_ + qOffsetCb > 0.0f) ||
+           (modEnvToFc_ < 0.0f);
+}
+
+void Voice::updateFilter(float cents, float qCb) {
+    if (qCb != lastQ_) {
+        // FluidSynth と同じ換算: Q[dB] = 値/10 - 3.01（0cB で Butterworth の Q=0.707）
+        float qLin = powf(10.0f, (qCb * 0.1f - 3.01f) / 20.0f);
+        invTwoQ_ = 0.5f / qLin;
+        // レゾナンスの山の高さを抑えるゲイン補正（FluidSynth は 1/√Q）。
+        // Q<1 では掛けない（素通しとの切り替えで音量が変わらないように）
+        qGain_ = (qLin > 1.0f) ? 1.0f / sqrtf(qLin) : 1.0f;
+        lastQ_ = qCb;
+    }
+    if (cents < (float)kFcTabMin) cents = (float)kFcTabMin;
+    if (cents > (float)kFcTabMax) cents = (float)kFcTabMax;
+    float pos = (cents - (float)kFcTabMin) * (1.0f / kFcTabStep);
+    int idx = (int)pos;
+    if (idx > kFcTabSize - 2) idx = kFcTabSize - 2;
+    float t = pos - (float)idx;
+    float cw = s_fcCos[idx] + (s_fcCos[idx + 1] - s_fcCos[idx]) * t;
+    float sw = s_fcSin[idx] + (s_fcSin[idx + 1] - s_fcSin[idx]) * t;
+    // RBJ ローパス。b1 = 2*b0, b2 = b0 なので b0 だけ持つ。
+    // 帰還の係数は符号を反転して持ち、内側ループを積和だけにする
+    float alpha = sw * invTwoQ_;
+    float a0inv = 1.0f / (1.0f + alpha);
+    fb0_ = (1.0f - cw) * 0.5f * a0inv * qGain_;
+    fna1_ = 2.0f * cw * a0inv;
+    fna2_ = -(1.0f - alpha) * a0inv;
+    lastFc_ = cents;
+}
+
+// ------------------------------------------------------------
+// 内側ループ。render() の中に書くと同時に生きている変数が多く、サンプルデータの
+// アドレスや係数がレジスタに載らずに毎サンプルメモリから読み直しになる（約5%遅い）。
+// 引数の少ない関数に分け、インライン展開させない。呼び出しは区間ごとに1回だけ。
+// ------------------------------------------------------------
+
+// 補間して L/R に足す（フィルタなし）
+__attribute((noinline, optimize("-O3")))
+static void runPlain(const int16_t* sd, uint32_t& phaseRef, uint32_t& fracRef,
+                     uint32_t incIdx, uint32_t incFrc, uint32_t run,
+                     float* dstL, float* dstR, float gL, float gR) {
+    uint32_t phase = phaseRef, frac = fracRef;
+    for (uint32_t k = 0; k < run; k++) {
+        float s0 = (float)sd[phase];
+        float s1 = (float)sd[phase + 1];
+        float sample = s0 + (s1 - s0) * (frac * Voice::kFracScale);
+        dstL[k] += sample * gL;
+        dstR[k] += sample * gR;
+        frac += incFrc;
+        phase += incIdx + (frac >> 16);
+        frac &= 0xFFFF;
+    }
+    phaseRef = phase; fracRef = frac;
+}
+
+// 補間してローパス（転置直接形II）を掛け、out へ書く。
+// ローパスなので b1 = 2*b0, b2 = b0。前の出力に依存するのは「y = bx + s1」と「s1 = ... + na1*y」だけ
+__attribute((noinline, optimize("-O3")))
+static void runFiltered(const int16_t* sd, uint32_t& phaseRef, uint32_t& fracRef,
+                        uint32_t incIdx, uint32_t incFrc, uint32_t run, float* out,
+                        float b0, float na1, float na2, float& s1Ref, float& s2Ref) {
+    uint32_t phase = phaseRef, frac = fracRef;
+    float s1 = s1Ref, s2 = s2Ref;
+    for (uint32_t k = 0; k < run; k++) {
+        float x0 = (float)sd[phase];
+        float x1 = (float)sd[phase + 1];
+        float x = x0 + (x1 - x0) * (frac * Voice::kFracScale);
+        frac += incFrc;
+        phase += incIdx + (frac >> 16);
+        frac &= 0xFFFF;
+        float bx = b0 * x;
+        float y = bx + s1;
+        s1 = bx + bx + s2 + na1 * y;
+        s2 = bx + na2 * y;
+        out[k] = y;
+    }
+    phaseRef = phase; fracRef = frac;
+    s1Ref = s1; s2Ref = s2;
+}
+
+// src にゲインを掛けて L/R に足す
+__attribute((noinline, optimize("-O3")))
+static void mixOut(const float* src, uint32_t run, float* dstL, float* dstR, float gL, float gR) {
+    for (uint32_t k = 0; k < run; k++) {
+        dstL[k] += src[k] * gL;
+        dstR[k] += src[k] * gR;
+    }
+}
+
 __attribute((optimize("-O3")))
 void Voice::render(float* left, float* right, uint32_t numFrames,
                    float channelGain, float pitchRatio,
                    float channelPanL, float channelPanR,
                    float* reverbL, float* reverbR, float reverbSendLevel,
-                   float* chorusL, float* chorusR, float chorusSendLevel) {
+                   float* chorusL, float* chorusR, float chorusSendLevel,
+                   float cutoffOffsetCents, float qOffsetCb) {
     if (!active_) return;
 
     float baseInc = basePhaseInc_ * pitchRatio;
@@ -411,6 +557,41 @@ void Voice::render(float* left, float* right, uint32_t numFrames,
     uint32_t phase = phaseIndex_;
     uint32_t frac  = phaseFrac_;
 
+    // フィルタ。要らないボイスは従来どおりの経路を通る。
+    // 途中から掛け始めるとき（CC#74 を下げた等）は、状態を直前の出力値で埋めて段差を出さない
+    float qCb = qBase_ + qOffsetCb;
+    if (qCb < 0.0f) qCb = 0.0f;
+    if (qCb > 960.0f) qCb = 960.0f;
+    const bool filt = filterNeeded(cutoffOffsetCents, qOffsetCb);
+    bool primeFilter = false;   // 最初の係数計算のあと、状態を今の入力の定常状態にする
+    if (filt && !filterRunning_) {
+        lastFc_ = -1.0e9f;
+        filterRunning_ = true;
+        primeFilter = true;
+    } else if (!filt) {
+        filterRunning_ = false;
+    }
+    float fb0 = fb0_, fna1 = fna1_, fna2 = fna2_;
+    float fs1 = fs1_, fs2 = fs2_;
+    float xbuf[kEnvBlockSize];   // フィルタを掛けるときの補間済みサンプル（1チャンク分）
+    float gL = 0.0f, gR = 0.0f;   // チャンクごとのゲイン（エンベロープ込み）
+
+    // 1サンプルぶんの出力（ゲイン・送り）
+    auto emit = [&](uint32_t idx, float sample) {
+        float outL = sample * gL;
+        float outR = sample * gR;
+        left[idx] += outL;
+        right[idx] += outR;
+        if (hasReverb) {
+            reverbL[idx] += outL * reverbSendLevel;
+            reverbR[idx] += outR * reverbSendLevel;
+        }
+        if (hasChorus) {
+            chorusL[idx] += outL * chorusSendLevel;
+            chorusR[idx] += outR * chorusSendLevel;
+        }
+    };
+
     // エンベロープはブロック単位で更新し (CapsuleSampler方式)、さらに
     // ループ端/サンプル終端までの処理可能サンプル数を事前計算することで、
     // 内側ループを境界チェックなしの純粋な補間+合成のみにする
@@ -425,10 +606,12 @@ void Voice::render(float* left, float* right, uint32_t numFrames,
             goto done;
         }
 
+        // modEnv はピッチとカットオフで共用する（チャンクごとに1回進める）
+        float modLevel = modEnvActive_ ? modEnv_.processBlock(chunk) : 0.0f;
+
         // Portamento / modEnv→ピッチ: チャンク単位(約1.3ms)でピッチオフセットを更新
         if (portaStep_ != 0.0f || modEnvToPitch_ != 0.0f) {
-            float cents = portaCents_;
-            if (modEnvToPitch_ != 0.0f) cents += modEnvToPitch_ * modEnv_.processBlock(chunk);
+            float cents = portaCents_ + modEnvToPitch_ * modLevel;
             effectiveInc = (cents != 0.0f)
                 ? baseInc * exp2f(cents * (1.0f / 1200.0f))
                 : baseInc;
@@ -448,10 +631,31 @@ void Voice::render(float* left, float* right, uint32_t numFrames,
             }
         }
 
+        // フィルタ係数: カットオフ/レゾナンスが変わったときだけ計算し直す（1セント未満は無視）
+        if (filt) {
+            float fc = fcBase_ + cutoffOffsetCents + modEnvToFc_ * modLevel;
+            if (fc > (float)kFcTabMax) fc = (float)kFcTabMax;
+            if (fc < (float)kFcTabMin) fc = (float)kFcTabMin;
+            if (fabsf(fc - lastFc_) >= 1.0f || qCb != lastQ_) {
+                updateFilter(fc, qCb);
+                fb0 = fb0_; fna1 = fna1_; fna2 = fna2_;
+            }
+            if (primeFilter) {
+                // 途中から掛け始めるとき（CC#74 を下げた等）は、今の入力 x がずっと続いていた
+                // ときの定常状態にして段差を出さない。直流ゲインは qGain_（Q>1 の補正。それ以外は1）。
+                // 発音直後は x≒0 なので状態も≒0
+                float x = (phase < sampleEnd_) ? (float)sampleData_[phase] : 0.0f;
+                float yss = qGain_ * x;
+                fs1 = yss - fb0 * x;
+                fs2 = fb0 * x + fna2 * yss;
+                primeFilter = false;
+            }
+        }
+
         {
             // ブロック内で不変のゲインを事前計算
-            float gL = envLevel * gainL;
-            float gR = envLevel * gainR;
+            gL = envLevel * gainL;
+            gR = envLevel * gainR;
             bool looping = alwaysLoop ||
                            (loopUntilRelease && volEnv_.getStage() != Envelope::RELEASE);
             uint32_t boundary = looping ? loopEnd_ : sampleEnd_;
@@ -484,18 +688,14 @@ void Voice::render(float* left, float* right, uint32_t numFrames,
                     float s0 = (float)sampleData_[phase];
                     float s1 = (float)sampleData_[loopStart_];
                     float sample = s0 + (s1 - s0) * ((uint16_t)frac * kFracScale);
-                    float outL = sample * gL;
-                    float outR = sample * gR;
-                    left[i] += outL;
-                    right[i] += outR;
-                    if (hasReverb) {
-                        reverbL[i] += outL * reverbSendLevel;
-                        reverbR[i] += outR * reverbSendLevel;
+                    if (filt) {
+                        float bx = fb0 * sample;
+                        float y = bx + fs1;
+                        fs1 = bx + bx + fs2 + fna1 * y;
+                        fs2 = bx + fna2 * y;
+                        sample = y;
                     }
-                    if (hasChorus) {
-                        chorusL[i] += outL * chorusSendLevel;
-                        chorusR[i] += outR * chorusSendLevel;
-                    }
+                    emit(i, sample);
                     frac += incFrc;
                     phase += incIdx + (frac >> 16);
                     frac &= 0xFFFF;
@@ -512,29 +712,27 @@ void Voice::render(float* left, float* right, uint32_t numFrames,
                     if (maxSteps < run) run = (uint32_t)maxSteps;
                 }
 
-                // 純粋な補間+合成ループ（分岐・境界チェックなし）
-                float* dstL = left + i;
-                float* dstR = right + i;
-                for (uint32_t k = 0; k < run; k++) {
-                    float sample = interpolateSample(phase, (uint16_t)frac);
-                    float outL = sample * gL;
-                    float outR = sample * gR;
-                    dstL[k] += outL;
-                    dstR[k] += outR;
-
-                    // Effects send (branch predictor learns constant outcome)
-                    if (hasReverb) {
-                        reverbL[i + k] += outL * reverbSendLevel;
-                        reverbR[i + k] += outR * reverbSendLevel;
+                // 純粋な補間+合成ループ（分岐・境界チェックなし）。フィルタの有無で分ける。
+                // フィルタありは 補間+フィルタ → 出力 の2つに分ける（1つにまとめると
+                // 浮動小数点レジスタが足りず、係数をメモリから読み直して遅くなる）
+                if (filt) {
+                    runFiltered(sampleData_, phase, frac, incIdx, incFrc, run, xbuf,
+                                fb0, fna1, fna2, fs1, fs2);
+                    if (hasReverb || hasChorus) {
+                        for (uint32_t k = 0; k < run; k++) emit(i + k, xbuf[k]);
+                    } else {
+                        mixOut(xbuf, run, left + i, right + i, gL, gR);
                     }
-                    if (hasChorus) {
-                        chorusL[i + k] += outL * chorusSendLevel;
-                        chorusR[i + k] += outR * chorusSendLevel;
+                } else if (!hasReverb && !hasChorus) {
+                    runPlain(sampleData_, phase, frac, incIdx, incFrc, run, left + i, right + i, gL, gR);
+                } else {
+                    for (uint32_t k = 0; k < run; k++) {
+                        float sample = interpolateSample(phase, (uint16_t)frac);
+                        emit(i + k, sample);
+                        frac += incFrc;
+                        phase += incIdx + (frac >> 16);
+                        frac &= 0xFFFF;
                     }
-
-                    frac += incFrc;
-                    phase += incIdx + (frac >> 16);
-                    frac &= 0xFFFF;
                 }
                 i += run;
             }
@@ -543,4 +741,5 @@ void Voice::render(float* left, float* right, uint32_t numFrames,
 done:
     phaseIndex_ = phase;
     phaseFrac_ = (uint16_t)frac;
+    fs1_ = fs1; fs2_ = fs2;
 }

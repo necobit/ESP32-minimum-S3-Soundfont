@@ -15,7 +15,14 @@ static i2s_chan_handle_t s_tx = nullptr;
 static int32_t* s_dma = nullptr;       // 変換用バッファ
 static uint32_t s_frames = 0;
 static bool s_stereo = true;
-static uint32_t s_underruns = 0;
+static volatile uint32_t s_underruns = 0;
+
+// DMA の送信キューが空になった（送るデータが間に合わず無音を出した＝音切れ）ときに呼ばれる。
+// i2s_channel_write が待たずに返った回数では音切れを数えられないので、こちらで数える
+static IRAM_ATTR bool onSendQueueOverflow(i2s_chan_handle_t, i2s_event_data_t*, void*) {
+    s_underruns = s_underruns + 1;
+    return false;
+}
 
 bool audio_out_begin(uint32_t sampleRate, uint32_t bufFrames, bool stereo) {
     s_frames = bufFrames;
@@ -45,6 +52,9 @@ bool audio_out_begin(uint32_t sampleRate, uint32_t bufFrames, bool stereo) {
         },
     };
     if (i2s_channel_init_std_mode(s_tx, &std_cfg) != ESP_OK) return false;
+    i2s_event_callbacks_t cbs = {};
+    cbs.on_send_q_ovf = onSendQueueOverflow;
+    if (i2s_channel_register_event_callback(s_tx, &cbs, nullptr) != ESP_OK) return false;
     return i2s_channel_enable(s_tx) == ESP_OK;
 }
 
@@ -69,16 +79,13 @@ uint32_t audio_out_write(const int16_t* stereo, uint32_t frames) {
     const size_t bytes = frames * 2 * sizeof(int32_t);
     // DMAが空くまで待つ。ここで待たされるのが正常で、待ち時間ゼロが続く場合は
     // 生成が追いついていない(音切れ)を意味する。
-    if (i2s_channel_write(s_tx, s_dma, bytes, &wrote, portMAX_DELAY) != ESP_OK) {
-        s_underruns++;
-        return 0;
-    }
-    if (wrote < bytes) s_underruns++;
+    if (i2s_channel_write(s_tx, s_dma, bytes, &wrote, portMAX_DELAY) != ESP_OK) return 0;
     return (uint32_t)(wrote / (2 * sizeof(int32_t)));
 }
 
 uint32_t audio_out_fetch_underruns() {
+    // ISR と競合しないよう、読んだ分だけ引く
     uint32_t v = s_underruns;
-    s_underruns = 0;
+    s_underruns = s_underruns - v;
     return v;
 }

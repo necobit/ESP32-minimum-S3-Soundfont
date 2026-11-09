@@ -23,5 +23,6 @@ bool audio_out_begin(uint32_t sampleRate, uint32_t bufFrames, bool stereo);
 /// 戻り値: 実際に送出したフレーム数。0 ならエラー。
 uint32_t audio_out_write(const int16_t* stereo, uint32_t frames);
 
-/// 直近の書き込みで待たされた回数（音切れ診断用）。読み出すとリセットされる。
+/// 前回読み出してからの音切れの回数（DMA の送信キューが空になり無音を出した回数）。
+/// 読み出すとリセットされる。起動直後は書き込み開始前に数回数えることがある。
 uint32_t audio_out_fetch_underruns();

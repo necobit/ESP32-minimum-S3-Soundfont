@@ -27,6 +27,8 @@ struct ChannelState {
     int8_t attackTimeAdj = 0;   // CC#73 (-64..+63)
     int8_t decayTimeAdj = 0;    // CC#75
     int8_t releaseTimeAdj = 0;  // CC#72
+    uint8_t resonance = 64;     // CC#71 レゾナンス (64=SF2のまま)
+    uint8_t brightness = 64;    // CC#74 カットオフ (64=SF2のまま)
     uint8_t reverbLevel = 40;   // CC#91 (GM default)
     uint8_t chorusLevel = 0;    // CC#93
 
@@ -116,6 +118,25 @@ public:
                       RenderBus* extra = nullptr, int numExtra = 0);
     void renderFloat(float* leftBuffer, float* rightBuffer, uint32_t numFrames);
 
+    // ---- CPU負荷に応じた同時発音数の制限 ----
+    // 音切れ（DMA が空になる）はハードとして致命的なので、発音数を減らしてでも避ける。
+    // 1ブロックの処理時間が予算の kLoadHigh を超えたら、kLoadTarget に収まるよう
+    // 同時発音数の上限を下げて超えた分のボイスを止める。kLoadLow 未満が続いたら
+    // kLimitRecoverBlocks ブロックごとに1ずつ maxPolyphony まで戻す（戻すのはゆっくり）。
+    static constexpr float kLoadHigh   = 0.85f;
+    static constexpr float kLoadTarget = 0.75f;
+    static constexpr float kLoadLow    = 0.65f;
+    static constexpr int   kLimitRecoverBlocks = 16;   // 約85ms ごとに1
+    // ボイスを止めたあと、フェードアウト(10ms≒2ブロック)が終わるまで次の判断を待つブロック数。
+    // 待たないとフェード中の負荷を見てさらに減らしすぎる。DMA は8ブロック分あるので待っても切れない
+    static constexpr int   kShedHoldBlocks = 3;
+    static constexpr int   kMinVoiceLimit = 16;
+    /// 1ブロック描画するたびに呼ぶ（描画と同じタスクから。描画中には呼ばない）
+    void adaptPolyphony(uint32_t renderUs, uint32_t budgetUs);
+    /// 制限を外す（上限を maxPolyphony に戻す）。比較測定用に制限を止めるとき毎ブロック呼ぶ
+    void clearVoiceLimit() { voiceLimit_ = maxPolyphony_; lowLoadBlocks_ = 0; shedHold_ = 0; }
+    int  getVoiceLimit() const { return voiceLimit_; }
+
     // ---- Status ----
     int  getActiveVoiceCount() const;
     /// リリース中(ノートオフ済みで余韻を鳴らしている)ボイス数。
@@ -151,6 +172,9 @@ public:
     static constexpr float kDefaultDryLevel  = 0.535f;
     static constexpr float kDefaultReverbWet = 0.504f;
     static constexpr float kDefaultRoomSize  = 1.25f;   // RT60 約2.9秒
+    // CC#74 / CC#71 の1刻みあたりの変化量（64 から離れた分だけ SF2 の値に足す）
+    static constexpr float kCutoffCentsPerStep = 100.0f;  // CC#74: 1刻み=半音、±約5.3オクターブ
+    static constexpr float kResonanceCbPerStep = 5.0f;    // CC#71: 1刻み=0.5dB、±約32dB
 
     /// ドライ（原音）のレベル。既定 kDefaultDryLevel。
     /// リバーブを深くしたいときは wet を上げるだけだと最終ミックスでクリップするため、
@@ -196,6 +220,10 @@ private:
     void handleNrpnData(uint8_t channel, uint8_t value);
     float sampleRate_ = 44100.0f;
     int maxPolyphony_ = 24;
+    int voiceLimit_ = 24;        // CPU負荷で下げる同時発音数の上限 (<= maxPolyphony_)
+    int lowLoadBlocks_ = 0;      // 負荷の低いブロックが続いた数
+    int shedHold_ = 0;           // ボイスを止めたあと判断を待つ残りブロック数
+    int countSoundingVoices() const;   // 発音中で、負荷制御のフェード中でないボイス数
     bool loaded_ = false;
     float masterVolume_ = 1.0f;  // 0.0-16.0 (-inf〜+24dB)
     float maxReleaseSec_ = 3.0f; // リリースタイム上限

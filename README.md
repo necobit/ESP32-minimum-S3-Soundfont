@@ -1,41 +1,278 @@
-# ESP32-minimum-S3 GM Sound Module
+# ESP32-minimum-S3 GM音源（ESP32 MIDI ONGEN-KUN）
 
-[ESP32-minimum-S3 SoM](../../KiCad_Private/ESP32-minimum-S3)（無印ESP32-S3 + 外付けQSPIフラッシュ32MB + PCM5102A）で動く
-SoundFont GM音源。前版 [ESP32-minimum-Soundfont](../ESP32-minimum-Soundfont)（ESP32-S3-PICO-1、内蔵8MB）からの派生で、
-**音源エンジン・ピン割当・MIDI仕様は同じ**。違いはフラッシュまわりと SoundFont だけ。
+20 × 20 mm の SoM（System on Module）**ESP32-minimum-S3** で動く、SoundFont（SF2）を鳴らす GM 音源のファームウェアです。
+MIDI を入れると、ステレオのライン出力から音が出ます。SoundFont はフラッシュに書き込んだファイルをそのまま読むので、
+**SF2 ファイルを書き換えるだけで音色セットを差し替えられます**（ファームウェアのビルドは不要）。
 
-| | 前版 ESP32-minimum-Soundfont | この版 |
+- MCU: ESP32-S3（無印、240MHz デュアルコア、PSRAM なし）
+- フラッシュ: 外付け 32MB（GD25Q256E）。そのうち約 30.9MB を SoundFont に使える
+- DAC: PCM5102A（48kHz / 16bit ステレオ、ライン出力）
+- 最大 128 ボイス、リバーブ・コーラス、GM / GS の主なコントロールチェンジに対応
+- 既定の SoundFont は **TimGM6mb**（約 5.7MB、GPL-2）
+
+```mermaid
+flowchart LR
+    MIDI["MIDI 機器<br/>（31250bps）"] -->|"J2-6 MIDI_RX"| CPU
+    PC["PC<br/>（USB シリアル 115200bps）"] <-->|"J1-5/6 コンソール<br/>生の MIDI も受け付ける"| CPU
+    subgraph SoM["ESP32-minimum-S3"]
+        FL["32MB フラッシュ<br/>ファーム + SF2"] --> CPU["ESP32-S3<br/>音源エンジン"]
+        CPU --> DAC["PCM5102A"]
+    end
+    DAC -->|"J2-2/3 AOUT_R/L"| OUT["アンプ / イヤホン"]
+```
+
+---
+
+## クイックスタート
+
+ファームウェアと SoundFont が書き込み済みの SoM を鳴らすところまでと、SoundFont を差し替える手順です。
+ここに書いたバージョンと手順のとおりにすれば動きます。
+
+### 1. 用意するもの
+
+| もの | 備考 |
+|---|---|
+| ESP32-minimum-S3 SoM（書き込み済み） | |
+| 書き込み / テスト用アダプタ `prog-adapter` | 基板リポジトリ `KiCad_Private/ESP32-minimum-S3/prog-adapter`。SoM・USB シリアル・オーディオジャック・MIDI 用 GROVE をまとめてつなぐ基板 |
+| [FLINT ESP Programmer R3](https://www.switch-science.com/products/8121)（スイッチサイエンス） | USB シリアル変換。SoM への 3.3V 給電と自動書き込み（EN / IO0 の操作）を兼ねる |
+| M5Stack MIDI Unit Mini（または GROVE-MIDI-MODULE） | DIN の MIDI を GROVE（3.3V の UART）に変換する。**ユニットの JP1 をショート（3.3V 給電）にしておく** |
+| イヤホン / アンプ | 3.5mm ステレオミニ |
+| MIDI キーボードやシーケンサ | なくても、PC から USB シリアルで鳴らせる（3-2） |
+
+アダプタを使わずに自分の基板へ載せる場合は、下のピン配置のとおりにつなぎます。
+MIDI_RX は ESP32-S3 の GPIO そのもの（3.3V）なので、**DIN の MIDI 信号を直接つながないでください**。
+フォトカプラ（6N138 など）を使った MIDI IN 回路か、上の MIDI Unit Mini を通します。
+
+#### ピン配置（J1 / J2、1.27mm ピッチ 7 ピン × 2）
+
+| J1 | 信号 | | J2 | 信号 |
+|---|---|---|---|---|
+| 1 | GND | | 1 | GND |
+| 2 | 3V3（電源入力） | | 2 | AOUT_R（ライン出力 右） |
+| 3 | EN（リセット） | | 3 | AOUT_L（ライン出力 左） |
+| 4 | IO0（書き込みモード） | | 4 | GND |
+| 5 | TXD0（GPIO43、コンソール出力） | | 5 | MIDI_TX（GPIO17、未使用） |
+| 6 | RXD0（GPIO44、コンソール入力） | | 6 | MIDI_RX（GPIO18、31250bps） |
+| 7 | GND | | 7 | 3V3 |
+
+電源は 3.3V を J1-2 に入れます。基板の右下の角が円弧に切り欠いてあり、向きの目印です。
+
+### 2. つなぐ
+
+1. アダプタの J3（2.54mm 6 ピン）を FLINT のソケットに挿す。シルクの RST / RX / TX / 3V3 / IO0 / GND を FLINT 側の表記に合わせる（逆挿し注意）
+2. SoM をアダプタに載せる。SoM の円弧の切り欠きを、アダプタのシルク枠の円弧（右下）に合わせる
+3. アダプタの AUDIO ジャックにイヤホンを、GROVE に MIDI Unit Mini をつなぐ。MIDI Unit Mini の MIDI IN に、MIDI 機器の MIDI OUT をつなぐ
+4. FLINT を PC に USB でつなぐ。これで SoM に電源が入り、起動する
+
+### 3. 鳴らす
+
+#### 3-1. MIDI 機器から
+
+MIDI 機器で鍵盤を弾けば鳴ります。
+
+- チャンネル 10 はドラム、それ以外のチャンネルは GM の音色（既定は 1 番 Acoustic Grand Piano）
+- 音色はプログラムチェンジで選ぶ。**この README の音色番号は 1 始まり**（GM の表記どおり）。
+  プログラムチェンジで送る値は「番号 − 1」になる（例: 41 番 Violin → `C0 28`）
+- 全体の初期化は GM System On（`F0 7E 7F 09 01 F7`）。全チャンネルと音量・エフェクトが既定値に戻る
+- 使えるコントロールチェンジは下の「MIDI 仕様」を参照
+
+#### 3-2. PC から（MIDI 機器なし）
+
+FLINT のシリアルポート（コンソール、**115200bps**）は、文字のコマンドと生の MIDI バイトの両方を受け付けます。
+0x80 以上のバイトで始まるものは MIDI として扱われます。
+
+シリアルポート名の例:
+
+| OS | ポート名 |
+|---|---|
+| macOS | `/dev/cu.usbserial-XXXXXXXX`（`/dev/tty.*` ではなく `/dev/cu.*` を使う） |
+| Windows | `COM3` など（デバイスマネージャーの「ポート (COM と LPT)」で確認） |
+| Linux | `/dev/ttyUSB0` など |
+
+ターミナルソフト（Tera Term、`screen`、Arduino IDE のシリアルモニタなど）を 115200bps で開き、
+FLINT のリセットを押すか USB をつなぎ直すと、起動ログが出ます。
+
+```
+=== ESP32-minimum-S3 GM Sound Module ===
+...
+[3] sf2data mmap OK (5969788 bytes, partition 32374784 bytes @0x120000)
+[4] SF2 loaded, free heap=...
+...
+Ready
+```
+
+`Ready` のあとに `t` を送るとテストノート（C4）が鳴ります。ほかのキーは下の「コンソール操作」を参照してください。
+
+Python から MIDI を送る例（[pyserial](https://pypi.org/project/pyserial/) を使う。`pip install pyserial`）:
+
+```python
+import serial, time
+port = serial.Serial("/dev/cu.usbserial-XXXXXXXX", 115200)   # Windows なら "COM3" など
+port.write(bytes([0xC0, 40]))          # ch1 の音色を 41 番 Violin に（値は番号 - 1）
+port.write(bytes([0x90, 60, 100]))     # ch1 ノートオン C4、ベロシティ 100
+time.sleep(1)
+port.write(bytes([0x80, 60, 0]))       # ノートオフ
+port.close()
+```
+
+### 4. SoundFont を差し替える
+
+SoundFont はフラッシュの **0x120000** 番地からそのまま置きます。ファームウェアは起動時にファイルの先頭からサイズを読み、
+その分だけ使います。そのため、**SF2 ファイルを 0x120000 に書き込むだけで差し替わります**。ファームウェアの書き直しやビルドは要りません。
+
+#### 4-1. 必要なソフト（この組み合わせで確認済み）
+
+| ソフト | バージョン | 入れ方 |
 |---|---|---|
-| MCU | ESP32-S3-PICO-1（フラッシュ8MB内蔵） | 無印ESP32-S3（フラッシュ/PSRAMなし） |
-| フラッシュ | 内蔵8MB | 外付け GD25Q256E 32MB（QSPI） |
-| PSRAM | 8MB Octal（音源では未使用） | なし |
-| SoundFont | TimGM6mb（約5.7MB、GPL-2） | **GeneralUser GS v2.0.3**（約30.8MB）。TimGM6mb も選べる |
-| sf2data の位置 | 0x190000 | **0x120000** |
-| ブートローダ | Arduino既製品 | **自前ビルド**（16MB超のキャッシュ対応） |
+| Python | 3.10 以降 | [python.org](https://www.python.org/) など |
+| **esptool** | **5.x**（pioarduino 同梱の 5.0 で確認。pip 版 5.3.0 は未確認） | `pip install "esptool>=5,<6"` |
+| USB シリアルのドライバ | FLINT は FT231X（FTDI） | macOS / Linux は不要。Windows は通常自動で入る |
 
-## ハード構成
+> **esptool 4.x は使わないでください。** 4.5.1 では、16MB を超える位置への書き込みが下位 16MB に重ね書きされ、
+> SoundFont だけでなくファームウェアまで壊れることを確認しています（2026-10-16）。最後の照合で
+> `MD5 of file does not match data in flash!` になります。5.x では起きません。
+> コマンドの名前も、5.x は `write-flash`（ハイフン）、4.x は `write_flash`（アンダースコア）と違います。
 
-ピン割当は前版と同じ（基板の `README.md` 参照）。
+#### 4-2. 書き込む
+
+**シリアルターミナルを閉じてから**実行します（ほかのソフトがポートを開いていると書き込めません）。
+
+```bash
+esptool --chip esp32s3 --port /dev/cu.usbserial-XXXXXXXX --baud 3000000 \
+  write-flash --flash-size 32MB 0x120000 data/TimGM6mb.sf2
+```
+
+- Windows では `--port COM3` などにする。1 行で書くなら `\` を消してつなげる
+- `--flash-size 32MB` を必ず付ける。付けないと 16MB を超える位置に書けない
+- FLINT が書き込みモードへの切り替えとリセットを自動でするので、ボタン操作は要らない
+- 最後に `Hash of data verified.` と出れば成功。終わると自動でリセットされ、新しい SoundFont で起動する
+
+所要時間（3Mbps、FLINT ESP Programmer R3）:
+
+| ファイル | サイズ | 時間 |
+|---|---:|---:|
+| `data/TimGM6mb.sf2` | 5,969,788 B | 約 1 分半（サイズからの見積もり） |
+| `data/GeneralUser-GS.sf2` | 32,319,396 B | 約 6 分半 |
+
+途中で `chip stopped responding` などで止まったら、同じコマンドをもう一度実行するか、`--baud 921600` に下げます。
+3Mbps に対応しない USB シリアル（CP2102 など）では 921600 か 460800 にします（460800 だと GeneralUser GS で約 11 分半）。
+
+#### 4-3. 確認する
+
+シリアルターミナルを 115200bps で開いて、起動ログを見ます。
+
+| ログ | 意味 |
+|---|---|
+| `[3] sf2data mmap OK (<サイズ> bytes, ...)` | 書いたファイルのサイズと一致すれば OK |
+| `[4] SF2 loaded` → `Ready` | 読み込み成功 |
+| `ERROR: No SF2 in flash.` | 0x120000 に SF2 がない（番地の書き間違いなど） |
+| `ERROR: SF2 (...) is larger than sf2data partition` | ファイルが大きすぎる（下の条件を参照） |
+| `ERROR: SF2 parse failed` | SF2 として読めない（壊れている、SF2 ではない） |
+
+#### 4-4. 使える SoundFont の条件
+
+- **SF2 形式**（SoundFont 2.0x）であること。**SF3**（サンプルを Ogg Vorbis で圧縮した形式）は鳴らない
+- サイズが **32,374,784 B（約 30.9MB）以下**であること
+- サンプルは 16bit として鳴らす（24bit の下位 8bit `sm24` は使わない）。サンプルレートは何でもよい
+- サンプルの数（`shdr`）だけ RAM を使う（1 つ 46 B）。TimGM6mb は 520 個、GeneralUser GS は 920 個。
+  起動ログの `free heap` が数十 KB 以上残ることを目安にする
+- エンジンが対応していない機能（LFO、モジュレータなど）は無視される。詳しくは下の「音源エンジン」を参照
+
+小さいファイルから大きいファイルへ、その逆へも、どちらでも書き換えられます。後ろに残った古いデータは読まれません。
+
+#### 4-5. 用意してある SoundFont
+
+| ファイル | サイズ | ライセンス | 備考 |
+|---|---:|---|---|
+| `data/TimGM6mb.sf2` | 5,969,788 B | GPL-2（`data/TimGM6mb_LICENSE.txt`） | **既定**。入手元は MuseScore |
+| `data/GeneralUser-GS.sf2` | 32,319,396 B | `data/GeneralUser-GS_LICENSE.txt` | v2.0.3。音はこちらが上。製品に組み込めるかは作者に問い合わせ中（下記） |
+
+元の TimGM6mb に戻すときは、4-2 のコマンドをそのまま実行します。
+
+---
+
+## ファームウェアをビルドして書き込む
+
+SoM のファームウェア自体を書き換えるときの手順です。SoundFont だけ差し替えるなら要りません。
+
+### 確認済みの環境
+
+| ソフト | バージョン | 備考 |
+|---|---|---|
+| PlatformIO Core | 6.1.18 | VS Code の PlatformIO IDE 拡張でも、CLI（`pip install platformio`）でもよい |
+| プラットフォーム | **pioarduino platform-espressif32 54.03.21-2** | `platformio.ini` で URL を固定してある。初回ビルドで自動的に入る |
+| Arduino core（ESP32） | 3.2.1（ESP-IDF 5.4） | プラットフォームが自動的に入れる |
+| esptool | 5.0.2 | プラットフォームが自動的に入れる（`pio run -t upload` が使う） |
+| OS | macOS（Apple Silicon） | |
+
+> PlatformIO 公式のプラットフォーム（`platform = espressif32`、6.x）ではビルドできません。
+> 16MB を超えるフラッシュを読むための設定（`custom_sdkconfig`）が pioarduino 版でしか使えないためです。
+> `platformio.ini` の `platform =` の行は変えないでください。
+
+2026-11-04 に、空の `PLATFORMIO_CORE_DIR` からこの手順でビルドが通ることを確認しました（`git clone` 直後と同じ状態）。
+
+### 手順
+
+1. `platformio.ini` の `upload_port` と `monitor_port` を、自分のシリアルポート名に書き換える
+2. ビルドして書き込む
+
+   ```bash
+   pio run              # ビルド
+   pio run -t upload    # ブートローダ（自前） + パーティション表 + ファームウェアを書き込む
+   ```
+
+   - **初回のビルドは時間がかかる**。パッケージのダウンロードに加えて、Arduino の ESP-IDF ライブラリをこのプロジェクトの設定で作り直すため
+     （ダウンロード後のビルドが約 2 分。`~/.platformio` が約 6GB 増える）。2 回目からは数秒〜数十秒
+   - `esp_idf_size: error: unrecognized arguments: --ng` と出るが、サイズ表示の警告だけで、ビルドは `[SUCCESS]` になる
+   - 書き込み速度は 3Mbps（`upload_speed`）。USB シリアルが対応していなければ 921600 などに下げる
+3. SoundFont がまだ書き込まれていなければ、4-2 の手順で書き込む。`pio run -t upload` は SoundFont の領域には触らない
+
+ファームウェアは約 360KB で、書き込みは十数秒で終わります。
+
+### 注意: 共有ライブラリの書き換え
+
+`custom_sdkconfig` を使うと、pioarduino は `~/.platformio/packages/framework-arduinoespressif32-libs` を
+この設定で作り直したもので**置き換えます**。`custom_sdkconfig` のない別のプロジェクトをビルドすると元に戻され、
+交互にビルドすると毎回ダウンロードと作り直しが走ります。
+
+ビルドすると、プロジェクト直下に `CMakeLists.txt` `sdkconfig.defaults` `sdkconfig.esp32-minimum-s3`
+`managed_components/` `dependencies.lock` が作られます（`.gitignore` 済み）。
+
+---
+
+## 詳細
+
+### ハードウェア
 
 | 機能 | GPIO | 備考 |
 |------|------|------|
 | I2S BCK | 5 | → PCM5102A BCK |
 | I2S LRCK | 6 | → PCM5102A LRCK |
 | I2S DOUT | 7 | → PCM5102A DIN |
-| MIDI IN | 18 | UART1 RX, 31250bps（J2 pin6） |
-| MIDI OUT | 17 | UART1 TX（J2 pin5、現状未使用） |
-| コンソール | 43 / 44 | UART0 TXD0/RXD0, 115200bps（J1） |
+| MIDI IN | 18 | UART1 RX, 31250bps（J2-6） |
+| MIDI OUT | 17 | UART1 TX（J2-5、未使用） |
+| コンソール | 43 / 44 | UART0 TXD0 / RXD0, 115200bps（J1-5/6） |
 
-PCM5102A は SCK=GND の BCK PLL モードなので **MCLK は出力しない**。
+PCM5102A は SCK=GND の BCK PLL モードなので、MCLK は出力しません。
+基板の詳細（回路図・部品・製造データ）は、基板リポジトリ `KiCad_Private/ESP32-minimum-S3` の README を参照してください。
 
-## 32MBフラッシュの扱い（前版からの変更点）
+前版 [ESP32-minimum-Soundfont](../ESP32-minimum-Soundfont)（ESP32-S3-PICO-1、内蔵 8MB フラッシュ）からの派生で、
+音源エンジン・ピン割当・MIDI 仕様は同じです。違うのはフラッシュまわりです。
 
-GeneralUser GS は 32,319,396 B あり、フラッシュの16MBを超える位置まで置く。
-エンジンは SF2 をフラッシュ mmap でゼロコピー参照するので、**16MBを超える領域をキャッシュ経由で読める必要がある**。
+| | 前版 ESP32-minimum-Soundfont | この版 |
+|---|---|---|
+| MCU | ESP32-S3-PICO-1（フラッシュ 8MB 内蔵） | 無印 ESP32-S3（フラッシュ / PSRAM なし） |
+| フラッシュ | 内蔵 8MB | 外付け GD25Q256E 32MB（QSPI） |
+| PSRAM | 8MB Octal（音源では未使用） | なし |
+| SoundFont の位置 | 0x190000 | **0x120000** |
+| ブートローダ | Arduino の既製品 | **自前ビルド**（16MB 超のキャッシュ対応） |
 
-ESP32-S3 + Quad Flash でこれをするには ESP-IDF の**実験的機能**
-`CONFIG_BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH` が要る（`CONFIG_IDF_EXPERIMENTAL_FEATURES` 必須）。
-ESP-IDF の32bitアドレス対応リストに GD25Q256 / W25Q256 がある。
+### 32MB フラッシュの扱い
+
+エンジンは SF2 をフラッシュの mmap でコピーせずに参照します。そのため、16MB を超える位置にあるデータもキャッシュ経由で読める必要があります
+（GeneralUser GS は 16MB を超える）。ESP32-S3 + Quad Flash でこれをするには、ESP-IDF の**実験的機能**
+`CONFIG_BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH` が要ります（`CONFIG_IDF_EXPERIMENTAL_FEATURES` 必須）。
+ESP-IDF の 32bit アドレス対応リストに GD25Q256 / W25Q256 があります。
 
 ```mermaid
 flowchart LR
@@ -45,243 +282,184 @@ flowchart LR
     B --> F["0x10000"]
 ```
 
-- **アプリ側**: `platformio.ini` の `custom_sdkconfig` で設定する。pioarduino が Arduino の IDF ライブラリを
-  この設定で再ビルドする（初回約3分）。
-- **ブートローダ側**: 16MB超のキャッシュ設定（`bootloader_flash_32bits_address_map_enable`）は
-  **ブートローダの中でしか行われない**。Arduino の既製ブートローダはこの設定が無効なので、
-  `tools/bootloader-32mb/`（ESP-IDF だけの空プロジェクト）でビルドしたものを `variants/esp32-minimum-s3/bootloader.bin`
-  に置いてある。Arduino のビルドはバリアントに `bootloader.bin` があるとそれを書き込む。
-  作り直すときは `tools/bootloader-32mb/make_bootloader.sh`。
-- **起動時の確認**: `main.cpp` は mmap した SF2 の末尾16バイトを `esp_partition_read`（キャッシュを通らない直読み）
-  と比べ、違えば止まる。キャッシュの32bitアドレスが効いていないと、16MB超の読み出しが正しいデータにならない可能性があるため。
-- **MMU**: SF2 はパーティション全体ではなく RIFF ヘッダのサイズ分だけ mmap する。64KBページ512枚（32MB）のうち
-  SF2が約494枚、アプリのコード/定数が約6枚。
+- **アプリ側**: `platformio.ini` の `custom_sdkconfig` で設定する。pioarduino が Arduino の IDF ライブラリをこの設定で作り直す
+- **ブートローダ側**: 16MB 超のキャッシュ設定（`bootloader_flash_32bits_address_map_enable`）は、**ブートローダの中でしか行われない**。
+  Arduino の既製ブートローダではこの設定が無効なので、`tools/bootloader-32mb/`（ESP-IDF だけの空プロジェクト）でビルドしたものを
+  `variants/esp32-minimum-s3/bootloader.bin` に置いてある。Arduino のビルドは、バリアントに `bootloader.bin` があるとそれを書き込む。
+  作り直すときは `tools/bootloader-32mb/make_bootloader.sh`
+- **起動時の確認**: `main.cpp` は、mmap した SF2 の末尾 16 バイトを `esp_partition_read`（キャッシュを通らない直読み）と比べ、
+  違えば止まる。32bit アドレスのキャッシュ設定が効いていないと、16MB 超が正しく読めない可能性があるため
+- **MMU**: SF2 はパーティション全体ではなく、RIFF ヘッダのサイズ分だけ mmap する。64KB ページ 512 枚（32MB）のうち、
+  GeneralUser GS で約 494 枚、アプリのコード / 定数で約 6 枚を使う
 
-2026-10-16 実機確認: 起動ログで `SPI Mode: QIO / 80MHz / Flash Size: 32MB`、`[3] sf2data mmap OK`（末尾照合も通過）。
-サンプルが全て16MB超にある音色（Violin, Fast Strings, Trumpet, Xylophone, Synth Brass 1 など65音色）も出力が出ることを確認。
+2026-10-16 の実機確認: 起動ログで `SPI Mode: QIO / 80MHz / Flash Size: 32MB` と `[3] sf2data mmap OK`（末尾照合も通過）。
+GeneralUser GS で、サンプルがすべて 16MB 超にある音色（Violin、Fast Strings、Trumpet など 65 音色）も鳴ることを確認した。
 
-### パーティション（`custom_partitions.csv`）
+#### パーティション（`custom_partitions.csv`）
 
 | 名前 | オフセット | サイズ | 内容 |
 |---|---|---|---|
 | nvs | 0x9000 | 0x5000 | |
-| app0 | 0x10000 | 0x110000（1,088KB） | ファーム（現状約360KB） |
-| sf2data | 0x120000 | 0x1EE0000（末尾まで） | SF2（GeneralUser GS なら余り約54KB） |
+| app0 | 0x10000 | 0x110000（1,088KB） | ファームウェア（約 360KB） |
+| sf2data | 0x120000 | 0x1EE0000（末尾まで、32,374,784 B） | SoundFont |
 
-### 共有ライブラリの書き換えに注意
+#### 書き込みについての記録
 
-`custom_sdkconfig` を使うと pioarduino は `~/.platformio/packages/framework-arduinoespressif32-libs` を
-この設定で作り直したもので**置き換える**。`custom_sdkconfig` の無いプロジェクト（前版など）をビルドすると、
-pioarduino がそれを検知して元のライブラリを再インストールする。交互にビルドすると毎回ダウンロード/再ビルドが走る。
+- esptool 4.5.1（PlatformIO 公式プラットフォームに同梱）では、16MB を超える位置への書き込みが下位 16MB へ重ね書きされた
+  （0x1800000 用のデータが 0x800000 に消去なしで書かれ、両方の AND になっていた。2026-10-16）。
+  重ね書きはブートローダとアプリの領域（0x0〜）にも及ぶので、起きたらファームウェアも書き直す
+- 書き込みは 3Mbps まで通る（2026-10-17、FLINT ESP Programmer R3）。照合は esptool 自身のハッシュ確認で足りる。
+  3Mbps で 1 回だけ `chip stopped responding` が出たが、その後の 7 回では再現しなかった
+- `read-flash` は 460800 / 921600bps でデータ欠け（`Corrupt data`）になった（原因は未調査）。読み出して確認するときは 115200bps にする
 
-ビルド時にプロジェクト直下へ `CMakeLists.txt` `sdkconfig.defaults` `sdkconfig.esp32-minimum-s3`
-`managed_components/` `dependencies.lock` が生成される（`.gitignore` 済み）。
+### SoundFont について
 
-## ビルドと書き込み
+#### TimGM6mb（既定）
 
-```bash
-pio run                      # ビルド（初回はライブラリ再ビルドで約3分）
-pio run -t upload            # ブートローダ(自前) + パーティション + ファーム
+- 入手元は MuseScore（musescore-old の `mscore/share/sound/TimGM6mb.sf2`）。`data/TimGM6mb.sf2` は、その commit 90c33ef のファイルと同一（git blob `e5f72e60`）
+- 著作権表記とライセンスは、Debian パッケージ `timgm6mb-soundfont` の記載による（GPL-2、`data/TimGM6mb_LICENSE.txt`）
+- 前版 ESP32-minimum-Soundfont の標準
 
-# SF2は別途 0x120000 へ。3Mbps で約6分半（実測392秒）。460800bps だと約11分半（685秒）
-# esptool は pioarduino 同梱の v5 を使う（pio run -t upload が使うのと同じもの）
-/opt/homebrew/opt/python@3.10/bin/python3.10 \
-  ~/.platformio/packages/tool-esptoolpy@src-df27165f86ed49e6fad18103dba8e4c3/esptool.py \
-  --chip esp32s3 --port /dev/cu.usbserial-D309SBCM --baud 3000000 \
-  write-flash --flash-size 32MB 0x120000 data/GeneralUser-GS.sf2
-
-# TimGM6mb にするときは最後のファイル名を data/TimGM6mb.sf2 に変えるだけ
-```
-
-> **`~/.platformio/packages/tool-esptoolpy/esptool.py`（v4.5.1）は使わないこと。**
-> 2026-10-16 に実機で、16MBを超える位置への書き込みが下位16MBへ重ね書きされた
-> （0x1800000 用のデータが 0x800000 に消去なしで書かれ、両方のデータのANDになっていた）。
-> 最後のMD5照合で `MD5 of file does not match data in flash!` になる。v5 では `Hash of data verified.` まで通った。
-> 重ね書きはブートローダとアプリの領域（0x0〜）にも及ぶので、失敗したらファームも書き直す。
->
-> 書き込みは 3Mbps まで通る（2026-10-17 確認、FLINT ESP Programmer R3）。照合は esptool 自身のハッシュ確認で足りる。
-> 一方 `read_flash` は 460800bps / 921600bps でデータ欠け（`Corrupt data`）になった（原因は未調査）。
-> 読み出して確認するときは 115200bps にする。
-
-書き込みは FLINT ESP Programmer R3 経由。基板のピンヘッダ列間が 15.0 → 18.0 mm に変わったため、
-前版用の `prog-adapter` はそのままは挿さらない。
-
-## SoundFont
-
-`data/` に2つ入れてあり、0x120000 に書き込んだほうが鳴る。ファームは先頭の RIFF ヘッダからサイズを読んで
-その分だけ mmap するので、**入れ替えにファームの変更や再書き込みは不要**。
-大きいほうから小さいほうへ書き換えたとき、後ろに残る古いデータは読まれない。
-
-| | GeneralUser GS v2.0.3（既定） | TimGM6mb |
-|---|---|---|
-| ファイル | `data/GeneralUser-GS.sf2`（32,319,396 B） | `data/TimGM6mb.sf2`（5,969,788 B） |
-| ライセンス | `data/GeneralUser-GS_LICENSE.txt` | GPL-2（`data/TimGM6mb_LICENSE.txt`） |
-| 前版での実績 | — | 前版 ESP32-minimum-Soundfont の標準 |
-
-TimGM6mb の入手元は MuseScore（musescore-old の `mscore/share/sound/TimGM6mb.sf2`）。`data/TimGM6mb.sf2` は
-その commit 90c33ef のファイルと同一（git blob `e5f72e60`）。著作権表記・ライセンスは Debian パッケージ
-`timgm6mb-soundfont` の記載による。この基板ではまだ鳴らしていない。
-
-### GeneralUser GS v2.0.3
+#### GeneralUser GS v2.0.3
 
 - 入手元: https://github.com/mrbumpy409/GeneralUser-GS （`data/GeneralUser-GS.sf2` は上流と同一。git blob `298b552d`）
-- ライセンス: `data/GeneralUser-GS_LICENSE.txt`。自分の音楽制作には商用も含めて制限なし、
-  ソフトへの組み込み・改変も可。TimGM6mb（GPL-2）と違い、鳴らした音の扱いが明記されている
-- エンジン側の制約（前版と同じ。PC版ソフトシンセで聴き比べ済み）
-  - フィルタ・LFOのジェネレータは読むだけで使っていない
-    （GeneralUser GS はフィルタを多用しているので、本来より明るめに鳴る）
-  - モジュレーションエンベロープはピッチ（modEnvToPitch）にだけ使う。フィルタ（modEnvToFilterFc）には使わない。
-    GeneralUser GS は coarseTune で下げたサンプルを modEnvToPitch で戻して音程を合わせている音色がある
-    （Ocarina、Bagpipes、効果音の Helicopter / Car-Pass / Starship、SFX・CM-64 キットの一部）。
-    以前は modEnv を無視していたため、Ocarina が完全5度低く鳴っていた（2026-11-02 修正、`test/test_modenv_pitch.cpp`）
-  - バンクは `(CC0<<7)|CC32`。GSのバリエーション音色（CC0=8など）は bank 0 にフォールバックする
-- RAM: サンプルヘッダ（shdr）だけRAMへコピーする。TimGM6mb 23.9KB → GeneralUser GS 42.3KB
+- ライセンス: `data/GeneralUser-GS_LICENSE.txt`。自分の音楽制作には商用も含めて制限なし、ソフトへの組み込みと改変も可。
+  ただし「software projects」での利用しか書かれておらず、**ハードウェア製品に組み込んで販売してよいかは明記されていない**。
+  作者に問い合わせ中（2026-10-20、2026-11-02 に再送）のため、既定を TimGM6mb にしている
+- この基板で 16MB 超の扱いを整えたのは、これを 32MB フラッシュに入れるため（上記）。性能の実測値は GeneralUser GS で取っている
 
-## 性能（前版 ESP32-minimum + TimGM6mb での実機実測）
+### 音源エンジン
 
-> **この基板 + GeneralUser GS での実測（2026-10-16）**: 最悪条件（Fast Strings、高音域、15chに分散、CC91=80 / CC93=80）
->
-> | ボイス数 | 平均 | 最大 | 予算比（最大） |
-> |---:|---:|---:|---:|
-> | 32 | 2,606µs | 2,727µs | 51% |
-> | 64 | 3,387µs | 3,516µs | 66% |
-> | 96 | 4,128µs | 4,277µs | 80% |
-> | 128 | 4,883µs | 5,029µs | **94%** |
->
-> アンダーランは0だが、TimGM6mb の最悪条件 4,440µs（83%）より1割ほど重く、余裕は約6%しかない。
-> 空きヒープは起動後 134KB（PSRAMなし）。以下は前版の記録。
+- 48kHz / ステレオ / 1 ブロック 256 フレーム（約 5.33ms）、最大 128 ボイス
+- ボイスの計算を Core0 と Core1 で半分ずつ分担する（2 コアレンダ）。MIDI はオーディオタスク（Core0）でまとめて処理する
+- 対応する MIDI メッセージ: ノートオン / オフ、プログラムチェンジ、ピッチベンド、コントロールチェンジ、システムエクスクルーシブ（下記）。
+  アフタータッチ（ポリ / チャンネル）は受けるが何もしない
+- SF2 の対応範囲
+  - サンプル再生（ループ、ルートキー、チューニング、ベロシティ / キーレンジ、排他クラス）、音量エンベロープ、パン、リバーブ / コーラス送り
+  - プリセット階層のジェネレータは楽器ゾーンの値に足し込む（SF2 2.04 §9.4）。`test/test_preset_gens.cpp` で全プリセットを照合
+  - モジュレーションエンベロープは、ピッチ（modEnvToPitch）とカットオフ（modEnvToFilterFc）に使う。
+    GeneralUser GS には、coarseTune で下げたサンプルを modEnvToPitch で戻して音程を合わせている音色がある
+    （Ocarina、Bagpipes、効果音など）。`test/test_modenv_pitch.cpp`
+  - フィルタ: SF2 2.04 の 2 極レゾナンス付きローパス（RBJ 型、転置直接形 II）。
+    カットオフは initialFilterFc + modEnv→カットオフ + CC#74、レゾナンスは initialFilterQ + CC#71。
+    Q の換算は FluidSynth と同じ（Q[dB] = 値/10 - 3.01）。Q>1 のときだけ、通過域を 1/√Q 倍にして山の高さを抑える。
+    係数は 64 サンプルごとに、カットオフが 1 セント以上変わったときだけ表引きで計算し直す。
+    カットオフ最大・レゾナンス 0 のボイスは計算しない（`Voice::filterNeeded`）。`test/test_filter.cpp` で理論値と照合
+  - **使わないもの**: LFO のジェネレータ（ビブラート、LFO→カットオフなど）は読むだけで使わない。モジュレータ（pmod / imod）も使わない
+  - バンクは `(CC0<<7)|CC32`。GS のバリエーション音色（CC0=8 など）がなければ bank 0 にフォールバックする
+- RAM: サンプルヘッダ（shdr）だけを RAM へコピーし、それ以外はフラッシュから直接読む。TimGM6mb で 23.9KB、GeneralUser GS で 42.3KB
 
+### 性能
 
-ESP32-S3 @240MHz / 48kHz / 256フレーム = **予算 5,333µs/ブロック**。
-**最大128ボイス**。ボイスの計算は Core0 と Core1 で半分ずつ分担している（2コアレンダ）。
+ESP32-S3 @240MHz / 48kHz / 256 フレームで、**予算は 5,333µs / ブロック**です。
 
-ストリングス（1ノートが2〜3ボイスに展開される音色）で測定。render は1ブロックの計算時間。
+#### 音切れを避けるための同時発音数の制限
 
-| 条件 | 72ボイス | 112ボイス | 128ボイス |
+**音切れはハードとして致命的なので、発音数を減らしてでも避けます**（`Soundfont::adaptPolyphony`）。
+
+- 1 ブロックの処理が予算の 85% を超えたら、75% に収まる数まで同時発音数の上限を下げ、超えた分のボイスを止める
+  （リリース中の小さい音から。-50dB 未満はすぐ、それ以外は 10ms でフェード）。止めたあと 3 ブロックは次の判断を待つ
+- 65% 未満が続いたら、約 85ms ごとに 1 ずつ 128 まで戻す
+- 上限に達しているときの新しいノートは、ほかのボイスを奪う
+- 出力の DMA は 8 ブロック分（約 43ms）あるので、1 ブロックだけ予算を超えても音は切れない
+
+最悪条件（高音域、ドラム以外の 15ch に分散、CC91=80 / CC93=80）、GeneralUser GS での実測（2026-11-02）:
+
+| 条件（負荷制御あり） | 上限 | 最大 | 音切れ |
 |---|---:|---:|---:|
-| 1ch・リバーブ | 1,755 µs (33%) | 2,519 µs (47%) | 2,848 µs (53%) |
-| 15chに分散・リバーブ | 2,402 µs (45%) | 3,323 µs (62%) | 3,657 µs (69%) |
-| 高音域・15chに分散・リバーブ+コーラス（最悪条件） | — | 3,815 µs（100ボイス, 72%） | **4,440 µs (83%)**、最大 4,554 µs |
+| Synth Brass 2（全ボイスにフィルタ）を 128 ボイスまで足していく | 58 | 4,288µs (80%) | 0 |
+| Fast Strings（フィルタなし）を 128 ボイスまで | 99 | 4,312µs (81%) | 0 |
+| 無音から Synth Brass 2 を 45 ノート（約 135 ボイス）同時に | 60 | 1 ブロックだけ 137%、以後 90% 以下 | 0 |
 
-チャンネルに音がばらけるほど、またコーラスを使うほど重くなる。最悪条件でも予算の85%に収まる。
+負荷制御を切った（コンソールの `l`）場合:
 
-### 速くするためにしたこと
+| 条件 | 64 ボイス | 96 ボイス | 128 ボイス |
+|---|---:|---:|---:|
+| Fast Strings（このゾーンはフィルタなし） | 3,494µs (66%) | 4,205µs (79%) | 4,970µs (93%) |
+| Fast Strings + CC#74=40（全ボイスにフィルタ） | 4,151µs (78%) | 5,162µs (97%) | **6,288µs (118%)** |
+| Synth Brass 2（SF2 で全ボイスにフィルタ） | 4,604µs (86%) | **5,707µs (107%)** | **6,899µs (129%)** |
 
-1コア・64ボイスの旧実装（1ch・リバーブで 4,147µs）から、次の3つで約2.8倍にした。
+負荷制御を切ると、96 ボイスで 32 回、128 ボイスで 136 回、45 ノート同時で毎回 110 回以上の音切れが出ます。
+フィルタ 1 段で、128 ボイスあたり約 +1,300µs 増えます。帰還（前の出力を待つ計算）が律速です。
 
-1. **送り(リバーブ/コーラス)をまとめて掛ける**: 以前はボイスごと・サンプルごとに送りバッファへ
-   書いていて、1ボイスの時間の約4割がそこに消えていた。チャンネル内で送り量の同じボイスを
-   作業バッファに足してから、組ごとに1回だけ振り分ける（`Soundfont::renderVoices`）。
-2. **2コアレンダ**: `prepareRender` → Core0/Core1 が偶数/奇数番のボイスを計算 → `finishRender`
-   でエフェクトと出力。送りをまとめる前は、両コアの書き込みが競合して1.6倍しか伸びなかった。
-3. **コーラスの読み出し位置の計算を L/R で共用**: 1ブロック約680µs → 約370µs。
+音切れは、I2S の送信キューが空になったイベント（`on_send_q_ovf`）で数え、`[perf]` 行の `under=` に出します。`lim=` は今の上限です。
 
-出力は旧実装と比べて最大1LSBの違い（浮動小数点の足し算の順番の差）。
+#### 速くするためにしたこと
 
-### 試して効果がなかったこと
+1 コア・64 ボイスの旧実装（1ch・リバーブで 4,147µs）から、次の 3 つで約 2.8 倍にしました。
 
-- **SF2 を PSRAM へコピー**（前版で試験。この基板はPSRAM非搭載）: フラッシュ mmap より Octal PSRAM のほうが帯域は広いが、
-  速度は約1%しか変わらなかった。サンプル読み出しは律速になっていない。
+1. **送り（リバーブ / コーラス）をまとめて掛ける**: チャンネル内で送り量の同じボイスを作業バッファに足してから、組ごとに 1 回だけ振り分ける（`Soundfont::renderVoices`）
+2. **2 コアレンダ**: `prepareRender` → Core0 / Core1 が偶数 / 奇数番のボイスを計算 → `finishRender` でエフェクトと出力
+3. **コーラスの読み出し位置の計算を L/R で共用**: 1 ブロック約 680µs → 約 370µs
 
-### 1コアでの比較
+コンソールの `m` で 1 コアレンダに切り替えられます（比較測定用）。1 コアでは 128 ボイスが予算に収まらないので、常用は 2 コアです。
 
-コンソールの `m` で1コアレンダに切り替えられる（比較測定用）。
-1コアでは128ボイスが予算に収まらない（1ch・リバーブで 5,133µs）ので、常用は2コアのまま。
-
-## コンソール操作（115200bps）
+### コンソール操作（115200bps）
 
 | キー | 動作 |
 |------|------|
 | `?` | チップ情報・設定の表示 |
-| `d` | MIDIイベントログの ON/OFF（既定OFF） |
+| `d` | MIDI イベントログの ON/OFF（既定 OFF） |
 | `t` | テストノート C4 |
 | `x` | 全チャンネル音停止 |
-| `m` | 1コア/2コアレンダの切り替え（比較測定用、既定は2コア） |
+| `m` | 1 コア / 2 コアレンダの切り替え（比較測定用、既定は 2 コア） |
+| `l` | CPU 負荷による同時発音数の制限の ON/OFF（比較測定用、既定 ON。OFF だと音切れしうる） |
 | `R` | 全チャンネルと出力段を初期値へ（GM System On と同じ） |
 | `r` | 再起動 |
 
-**このポートへ生MIDIバイトを書けば演奏もできる。** ステータスバイトが 0x80 以上、
-ASCIIコマンドが 0x7F 以下であることを利用して自動で振り分けている。
-MIDI機材なしで動作確認する場合に使う。
+約 0.5 秒ごとに `[perf]` 行（処理時間、ボイス数、上限、音切れの回数）が出ます。
 
-> **注意**: `d` でMIDIログをONにしたまま演奏すると、115200bps のシリアル出力が
-> オーディオタスクを止めて音切れの原因になる。切り分け時だけONにすること。
+> **注意**: `d` で MIDI ログを ON にしたまま演奏すると、115200bps のシリアル出力がオーディオタスクを止めて、音切れの原因になります。切り分けのときだけ ON にしてください。
 
-## 構成
+### MIDI 仕様
 
-| パス | 内容 |
-|------|------|
-| `lib/ESP32Soundfont/` | 音源エンジン（Cardputer版がベース。2コアレンダ対応。M5依存なし） |
-| `src/audio_out.{h,cpp}` | オーディオ出力のHAL。ESP-IDF `i2s_std` を直接使う |
-| `src/main.cpp` | MIDI受信・オーディオタスク・コンソール |
-| `include/config.h` | ピン配置とオーディオ設定 |
-| `test/` | ホストで走る検証（リバーブ、ドラムの個別設定） |
-| `tools/` | SF2エンベロープ編集（CLI/GUI）、GM音源マップ生成 |
-
-`audio_out.h` の2関数の裏にハード依存を閉じ込めてあるので、M5Stack製ボードへ
-載せ替える場合はこのファイルを `M5.Speaker` で実装し直せばよい
-（M5Unified の `speaker_config_t` は生のI2Sピンを公開しているので、
-M5製品以外でも汎用I2S出力層として使える）。
-
-## MIDI仕様
-
-GM標準のコントロールチェンジに加えて、実機チューニング用の非標準CCがある。
-詳細は [Cardputer-ADV-Soundfont の README](../Cardputer-ADV-Soundfont/README.md) を参照。
+GM の標準的なコントロールチェンジに加えて、実機を調整するための非標準の CC があります
+（そのほかの詳細は [Cardputer-ADV-Soundfont の README](../Cardputer-ADV-Soundfont/README.md) を参照）。
 
 | CC# | 機能 | 既定 |
 |-----|------|------|
-| 85 | SF2ゾーン別センド率の適用量 | 0 |
+| 71 | レゾナンス（SF2 の値に (値-64)×5cB を足す。1 刻み 0.5dB） | 64 |
+| 74 | カットオフ（SF2 の値に (値-64)×100 セントを足す。1 刻み半音） | 64 |
+| 85 | SF2 ゾーン別センド率の適用量 | 0 |
 | 87 | マスターボリューム（64=0dB、±24dB） | 64 |
-| 89 | ドライレベル（64=既定、16刻みで±6dB、0=無音） | 64（=0.535） |
-| 90 | リバーブ ウェットゲイン（64=既定、16刻みで±6dB、0=無音） | 64（=0.504） |
+| 89 | ドライレベル（64=既定、16 刻みで ±6dB、0=無音） | 64（=0.535） |
+| 90 | リバーブ ウェットゲイン（64=既定、16 刻みで ±6dB、0=無音） | 64（=0.504） |
 | 94 | リリースタイム上限 | 127 |
 | 95 | リバーブ ステレオ幅 | 102（=0.8） |
-| 102 | リバーブの長さ（ルームサイズ = 1.25 × 値/64） | 64（=1.25、RT60 約2.9秒） |
+| 102 | リバーブの長さ（ルームサイズ = 1.25 × 値/64） | 64（=1.25、RT60 約 2.9 秒） |
 
-CC#89 / 90 / 102 は **64 が既定値**（GM System On で戻る値）。既定のドライ/ウェットは 2026-11-02 に実機で聴いて決めた
-（CC#91=90 で確認）。ウェット/ドライ比は 0.94（-0.5dB）。それまでの既定はドライ 1.0 / ウェット 2.0 / ルーム 1.5 で、
-CC#89 は値/63.5、CC#90 は値/127×8 の直線だった（旧データの CC#89=34 / CC#90=8 が今の既定値にあたる）。
+CC#89 / 90 / 102 は **64 が既定値**（GM System On で戻る値）です。既定のドライ / ウェットは、2026-11-02 に GeneralUser GS を実機で聴いて決めました（CC#91=90 で確認）。
 
-既定値での GeneralUser GS のリバーブ/ドライ比（ホスト実測。持続音・単音で、ウェット単独とドライ単独のエネルギーを比較）:
-
-| 音色（1始まり） | CC#91=90 | CC#91=127 |
-|---|---:|---:|
-| オルガン（17） | -15.5dB | -12.5dB |
-| ストリングス（49） | -10.5dB | -7.5dB |
-| バイオリン（41） | -7.8dB | -4.8dB |
-
-CC#102 の値と残響時間（ホストで実測。50msのノイズを入れ、エネルギー減衰の -5〜-35dB から求めた RT60）:
+CC#102 の値と残響時間（ホストで実測した RT60）:
 
 | CC#102 | 16 | 32 | 48 | **64** | 80 | 96 | 112 | 127 |
 |---|---|---|---|---|---|---|---|---|
-| RT60 | 0.9秒 | 1.5秒 | 2.2秒 | **2.9秒** | 3.6秒 | 4.3秒 | 5.0秒 | 5.7秒 |
+| RT60 | 0.9 秒 | 1.5 秒 | 2.2 秒 | **2.9 秒** | 3.6 秒 | 4.3 秒 | 5.0 秒 | 5.7 秒 |
 
-値を変えるとリバーブのバッファを作り直すので、**鳴っている残響はその場で途切れる**。曲の頭で設定する使い方を想定している
-（同じ値を送り直したときは何もしない）。リバーブの処理は最後の送りから「2.6秒 × ルームサイズ（最低5秒）」続け、長い残響の尾も切らない。
+値を変えるとリバーブのバッファを作り直すので、**鳴っている残響はその場で途切れます**。曲の頭で設定する使い方を想定しています
+（同じ値を送り直したときは何もしない）。
 
-リバーブとコーラスは**並列**で、リバーブにはボイスの原音（CC#91 の送り）だけが入る。コーラスの出力はリバーブを通らない。
-以前あった CC#86（コーラス出力→リバーブ送り、GS の Chorus Send Level To Reverb 相当）は 2026-11-02 に削除した
-（Cardputer-ADV-Soundfont には残っている）。
+リバーブとコーラスは**並列**で、リバーブにはボイスの原音（CC#91 の送り）だけが入ります。コーラスの出力はリバーブを通りません。
 
-### ドラムの個別設定（NRPN、GS互換）
+#### ドラムの個別設定（NRPN、GS 互換）
 
-ドラムのチャンネル（bank 128。既定は ch10）で、ノートごとに音量・パン・送り量を変えられる。
-`CC#99`（NRPN MSB）にパラメータ、`CC#98`（NRPN LSB）にノート番号、`CC#6`（Data Entry）に値を送る。
+ドラムのチャンネル（bank 128。既定は ch10）で、ノートごとに音量・パン・送り量を変えられます。
+`CC#99`（NRPN MSB）にパラメータ、`CC#98`（NRPN LSB）にノート番号、`CC#6`（Data Entry）に値を送ります。
 
 | NRPN MSB | 機能 | 値 | 既定 |
 |---|---|---|---|
-| `1Ah` (26) | 音量 | 0-127（値/127 倍。127=SF2のまま） | 127 |
-| `1Ch` (28) | パン | 0=ランダム、1-127=左〜右（64=中央） | SF2のまま |
+| `1Ah` (26) | 音量 | 0-127（値/127 倍。127=SF2 のまま） | 127 |
+| `1Ch` (28) | パン | 0=ランダム、1-127=左〜右（64=中央） | SF2 のまま |
 | `1Dh` (29) | リバーブ送り | 0-127（CC#91 の送りに値/127 を掛ける） | 127 |
 | `1Eh` (30) | コーラス送り | 0-127（CC#93 の送りに値/127 を掛ける） | 127 |
 
-例: ch10 のスネア（ノート38）の音量を半分にする → `B9 63 1A` `B9 62 26` `B9 06 40`
+例: ch10 のスネア（ノート 38）の音量を半分にする → `B9 63 1A` `B9 62 26` `B9 06 40`
 
 - 反映されるのは次のノートオンから（鳴っている音は変わらない）
 - Reset All Controllers（CC#121）では消えない。GM System On で初期値へ戻る
-- CC#101/100（RPN）を送ると Data Entry の宛先が RPN に戻る。最後に選んだ方が有効
+- CC#101/100（RPN）を送ると、Data Entry の宛先が RPN に戻る。最後に選んだほうが有効
 
-### システムエクスクルーシブ
+#### システムエクスクルーシブ
 
 | メッセージ | バイト列 |
 |-----------|---------|
@@ -289,10 +467,32 @@ CC#102 の値と残響時間（ホストで実測。50msのノイズを入れ、
 | GM2 System On | `F0 7E 7F 09 03 F7` |
 | Master Volume | `F0 7F 7F 04 01 ll mm F7` |
 
-GM System On で**全チャンネルと出力段が初期値へ戻る**（モノ/ポリモード、バンク、
-プログラム、上記の調整用CC、ドラムの個別設定すべて）。コンソールの `R` キーでも同じことができる。
-リバーブのステレオ幅だけはリセット後に `config.h` の `REVERB_WIDTH` が再適用される。
+GM System On で、**全チャンネルと出力段が初期値へ戻ります**（モノ / ポリモード、バンク、プログラム、上記の調整用 CC、ドラムの個別設定すべて）。
+コンソールの `R` キーでも同じことができます。リバーブのステレオ幅だけは、リセット後に `config.h` の `REVERB_WIDTH` が再び適用されます。
 
-この基板はステレオ出力なので `AUDIO_MONO_DOWNMIX=0`、リバーブも既定でステレオ動作
-（`REVERB_WIDTH=0.8`）。Cardputer ADV のモノラル出力で発生していた
-「ステレオリバーブで残響が3dB痩せる」問題はここでは起きない。
+### ファイル構成
+
+| パス | 内容 |
+|------|------|
+| `src/main.cpp` | MIDI 受信・オーディオタスク・コンソール・起動時の SF2 の確認 |
+| `src/audio_out.{h,cpp}` | オーディオ出力の HAL。ESP-IDF の `i2s_std` を直接使う |
+| `include/config.h` | ピン配置とオーディオ設定 |
+| `lib/ESP32Soundfont/` | 音源エンジン（Cardputer 版がベース。2 コアレンダ対応。M5 依存なし） |
+| `data/` | SoundFont とそのライセンス |
+| `custom_partitions.csv` | パーティション表 |
+| `variants/esp32-minimum-s3/` | 自前ビルドのブートローダとピン定義 |
+| `tools/bootloader-32mb/` | ブートローダを作り直すための ESP-IDF プロジェクト |
+| `tools/` | SF2 エンベロープ編集（CLI / GUI）、GM 音源マップ生成 |
+| `test/` | PC で動く検証（フィルタ、同時発音数の制限、モジュレーションエンベロープ、プリセット階層、ドラムの個別設定、リバーブ） |
+
+`audio_out.h` の 2 つの関数の裏にハード依存を閉じ込めてあるので、別の I2S DAC やボードへ載せ替えるときは、このファイルを実装し直します。
+
+#### PC で動くテスト
+
+各テストファイルの先頭にビルドコマンドがあります。例:
+
+```bash
+c++ -std=c++17 -O2 -ffast-math -I test/host -I lib/ESP32Soundfont/src -I include \
+  test/test_filter.cpp lib/ESP32Soundfont/src/{Soundfont,Voice,SF2Parser,Reverb,Chorus}.cpp \
+  -o /tmp/t && /tmp/t
+```
