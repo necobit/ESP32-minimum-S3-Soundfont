@@ -22,3 +22,7 @@ tools/bootloader-32mb/.pio
 tools/bootloader-32mb/sdkconfig.bootloader-32mb
 tools/bootloader-32mb/managed_components/
 tools/bootloader-32mb/dependencies.lock
+
+# GeneralUser GS はリポジトリに含めない（上流から入手する。README の 4-5）
+data/GeneralUser-GS.sf2
+data/GeneralUser-GS_LICENSE.txt

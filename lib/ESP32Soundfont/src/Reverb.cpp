@@ -1,5 +1,6 @@
 // シュレーダー・リバーブ (wararyo/CapsuleSampler の EffectReverb を移植)
 // https://github.com/wararyo/CapsuleSampler
+// Original: Copyright (c) 2024 CapsuleSampler contributors, MIT License（全文は THIRD_PARTY_NOTICES.md）
 //
 // 上流はモノラル。本実装はコム部を共有したままオールパス部のみ左右2系統に複製して
 // ステレオ化している（詳細は Reverb.h のコメント）。

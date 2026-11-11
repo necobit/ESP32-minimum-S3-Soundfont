@@ -2,6 +2,7 @@
 #include <cstdint>
 
 // シュレーダー・リバーブ (wararyo/CapsuleSampler の EffectReverb を移植)
+// Original: Copyright (c) 2024 CapsuleSampler contributors, MIT License（全文は THIRD_PARTY_NOTICES.md）
 // 構成: 4並列コムフィルター → バンドパス → 3直列オールパス×2系統(L/R) → 幅調整
 // ESP32-S3 では EE.LDF.128 系の SIMD 命令で4サンプル同時処理する。
 //

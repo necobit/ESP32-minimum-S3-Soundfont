@@ -149,10 +149,10 @@ esptool --chip esp32s3 --port /dev/cu.usbserial-XXXXXXXX --baud 3000000 \
 
 所要時間（3Mbps、FLINT ESP Programmer R3）:
 
-| ファイル | サイズ | 時間 |
+| ファイル | サイズ | 時間（実測） |
 |---|---:|---:|
-| `data/TimGM6mb.sf2` | 5,969,788 B | 約 1 分半（サイズからの見積もり） |
-| `data/GeneralUser-GS.sf2` | 32,319,396 B | 約 6 分半 |
+| `data/TimGM6mb.sf2` | 5,969,788 B | 約 50 秒（49〜54 秒、2026-11-09 に 6 回） |
+| `data/GeneralUser-GS.sf2`（4-5 で入手したもの） | 32,319,396 B | 約 6 分半（392 秒） |
 
 途中で `chip stopped responding` などで止まったら、同じコマンドをもう一度実行するか、`--baud 921600` に下げます。
 3Mbps に対応しない USB シリアル（CP2102 など）では 921600 か 460800 にします（460800 だと GeneralUser GS で約 11 分半）。
@@ -185,9 +185,24 @@ esptool --chip esp32s3 --port /dev/cu.usbserial-XXXXXXXX --baud 3000000 \
 | ファイル | サイズ | ライセンス | 備考 |
 |---|---:|---|---|
 | `data/TimGM6mb.sf2` | 5,969,788 B | GPL-2（`data/TimGM6mb_LICENSE.txt`） | **既定**。入手元は MuseScore |
-| `data/GeneralUser-GS.sf2` | 32,319,396 B | `data/GeneralUser-GS_LICENSE.txt` | v2.0.3。音はこちらが上。製品に組み込めるかは作者に問い合わせ中（下記） |
 
 元の TimGM6mb に戻すときは、4-2 のコマンドをそのまま実行します。
+
+#### 4-6. GeneralUser GS を使う
+
+音は GeneralUser GS v2.0.3（32,319,396 B）のほうが上です。既定では書き込まないので、このリポジトリには含めていません。
+上流（[mrbumpy409/GeneralUser-GS](https://github.com/mrbumpy409/GeneralUser-GS)）から入手して `data/` に置き、4-2 と同じ手順で書き込みます。
+
+```bash
+curl -L -o data/GeneralUser-GS.sf2 \
+  https://github.com/mrbumpy409/GeneralUser-GS/raw/97049183643d5fc5a9322a69c5b09efb667c6c3a/GeneralUser-GS.sf2
+esptool --chip esp32s3 --port /dev/cu.usbserial-XXXXXXXX --baud 3000000 \
+  write-flash --flash-size 32MB 0x120000 data/GeneralUser-GS.sf2
+```
+
+- URL は、動作を確かめた版（上流の commit `9704918`、git blob `298b552d`）に固定してある。最新版は上流の `main` にある
+- ライセンスは上流の `documentation/LICENSE.txt`。製品に組み込んで売ってよいかは、作者に問い合わせ中（下の「SoundFont について」）
+- `data/GeneralUser-GS.sf2` は `.gitignore` 済みなので、置いてもコミットされない
 
 ---
 
@@ -227,7 +242,29 @@ SoM のファームウェア自体を書き換えるときの手順です。Soun
    - 書き込み速度は 3Mbps（`upload_speed`）。USB シリアルが対応していなければ 921600 などに下げる
 3. SoundFont がまだ書き込まれていなければ、4-2 の手順で書き込む。`pio run -t upload` は SoundFont の領域には触らない
 
-ファームウェアは約 360KB で、書き込みは十数秒で終わります。
+ファームウェアは約 360KB で、`pio run -t upload` は書き込みと照合を含めて約 10 秒で終わります（2026-11-09 の実測で 8〜10 秒）。
+
+### 新しい基板にまとめて書き込む
+
+何も書き込まれていない SoM には、`tools/flash_all.sh` で必要なものを 1 回で書き込めます。
+ブートローダ・パーティション表・boot_app0・ファームウェア・SoundFont の 5 つを、1 回の接続で書き込みます。
+
+```bash
+pio run                  # 先にビルドしておく（.pio/build/ のファームウェアを使う）
+tools/flash_all.sh       # SoundFont は data/TimGM6mb.sf2
+tools/flash_all.sh data/GeneralUser-GS.sf2   # 別の SoundFont を書くとき（4-6 で入手したもの）
+```
+
+- ポートは `platformio.ini` の `upload_port` を使う。変えるときは `PORT=/dev/cu.usbserial-XXXXXXXX tools/flash_all.sh`
+- 1 枚あたり約 1 分 15 秒（TimGM6mb、3Mbps、2026-11-09 に 5 枚で 1 分 14 秒〜1 分 16 秒）。ほとんどが SoundFont の書き込み
+- 最初に、書き込むファームウェアと SoundFont の MD5 を表示する。何枚も書くときに、全部同じものが入ったかを確かめられる
+- tmux のシリアルモニタ（`serial-monitor` セッション）が動いていれば止めてから書き込む。ほかのソフトでポートを開いているときは、先に閉じる
+- esptool は PlatformIO に入っている 5.x を探して使う（pioarduino の更新でディレクトリ名が変わることがあるため、毎回探す）
+- 5 つとも `Hash of data verified.` と出れば成功。終わると自動でリセットされて起動する
+
+起動したかは、書き込みのあとにシリアルターミナルを開いて、約 0.5 秒ごとの `[perf]` 行が出ているかで確かめます。
+SoundFont が読めないとエラーで止まるので、`[perf]` が出ていれば起動まで成功しています。
+起動ログを最初から見たいときは、ターミナルを開いてから EN（リセット）を押します。
 
 ### 注意: 共有ライブラリの書き換え
 
@@ -310,6 +347,9 @@ GeneralUser GS で、サンプルがすべて 16MB 超にある音色（Violin�
   重ね書きはブートローダとアプリの領域（0x0〜）にも及ぶので、起きたらファームウェアも書き直す
 - 書き込みは 3Mbps まで通る（2026-10-17、FLINT ESP Programmer R3）。照合は esptool 自身のハッシュ確認で足りる。
   3Mbps で 1 回だけ `chip stopped responding` が出たが、その後の 7 回では再現しなかった
+- シリアルターミナルでポートを開いたまま、別に起動した esptool で RTS リセット（`--before no-reset --after hard-reset`）をすると、
+  ターミナル側の読み取りが終わり、SoM も EN を押すまで起動しなかった（2026-11-09。書き込みモードに入ったままと思われる）。
+  起動ログを取るときは、ターミナルを開いてから EN を押す
 - `read-flash` は 460800 / 921600bps でデータ欠け（`Corrupt data`）になった（原因は未調査）。読み出して確認するときは 115200bps にする
 
 ### SoundFont について
@@ -322,8 +362,8 @@ GeneralUser GS で、サンプルがすべて 16MB 超にある音色（Violin�
 
 #### GeneralUser GS v2.0.3
 
-- 入手元: https://github.com/mrbumpy409/GeneralUser-GS （`data/GeneralUser-GS.sf2` は上流と同一。git blob `298b552d`）
-- ライセンス: `data/GeneralUser-GS_LICENSE.txt`。自分の音楽制作には商用も含めて制限なし、ソフトへの組み込みと改変も可。
+- **このリポジトリには含めていない**。入手元: https://github.com/mrbumpy409/GeneralUser-GS （動作を確かめたのは commit `9704918` のファイル、git blob `298b552d`。入手の手順は 4-6）
+- ライセンス: 上流の `documentation/LICENSE.txt`。自分の音楽制作には商用も含めて制限なし、ソフトへの組み込みと改変も可。
   ただし「software projects」での利用しか書かれておらず、**ハードウェア製品に組み込んで販売してよいかは明記されていない**。
   作者に問い合わせ中（2026-10-20、2026-11-02 に再送）のため、既定を TimGM6mb にしている
 - この基板で 16MB 超の扱いを整えたのは、これを 32MB フラッシュに入れるため（上記）。性能の実測値は GeneralUser GS で取っている
@@ -478,11 +518,13 @@ GM System On で、**全チャンネルと出力段が初期値へ戻ります**
 | `src/audio_out.{h,cpp}` | オーディオ出力の HAL。ESP-IDF の `i2s_std` を直接使う |
 | `include/config.h` | ピン配置とオーディオ設定 |
 | `lib/ESP32Soundfont/` | 音源エンジン（Cardputer 版がベース。2 コアレンダ対応。M5 依存なし） |
-| `data/` | SoundFont とそのライセンス |
+| `data/` | SoundFont（TimGM6mb）とそのライセンス。GeneralUser GS は含めない（4-6） |
 | `custom_partitions.csv` | パーティション表 |
 | `variants/esp32-minimum-s3/` | 自前ビルドのブートローダとピン定義 |
 | `tools/bootloader-32mb/` | ブートローダを作り直すための ESP-IDF プロジェクト |
+| `tools/flash_all.sh` | 新しい基板へ、ブートローダ〜SoundFont をまとめて書き込む |
 | `tools/` | SF2 エンベロープ編集（CLI / GUI）、GM 音源マップ生成 |
+| `LICENSE` / `THIRD_PARTY_NOTICES.md` | このリポジトリのライセンス（MIT）と、ほかのライセンスのもの |
 | `test/` | PC で動く検証（フィルタ、同時発音数の制限、モジュレーションエンベロープ、プリセット階層、ドラムの個別設定、リバーブ） |
 
 `audio_out.h` の 2 つの関数の裏にハード依存を閉じ込めてあるので、別の I2S DAC やボードへ載せ替えるときは、このファイルを実装し直します。
@@ -496,3 +538,38 @@ c++ -std=c++17 -O2 -ffast-math -I test/host -I lib/ESP32Soundfont/src -I include
   test/test_filter.cpp lib/ESP32Soundfont/src/{Soundfont,Voice,SF2Parser,Reverb,Chorus}.cpp \
   -o /tmp/t && /tmp/t
 ```
+
+---
+
+## ライセンス
+
+ソースコードとドキュメントは **MIT**（`LICENSE`）です。次のものは、それぞれのライセンスに従います（一覧は `THIRD_PARTY_NOTICES.md`）。
+
+| もの | ライセンス |
+|---|---|
+| `data/TimGM6mb.sf2` | GPL-2（`data/TimGM6mb_LICENSE.txt`） |
+| `lib/ESP32Soundfont/src/Reverb.{h,cpp}`（wararyo/CapsuleSampler から移植） | MIT（著作権表記は `THIRD_PARTY_NOTICES.md`） |
+| GeneralUser GS（リポジトリには含めない） | 上流の `documentation/LICENSE.txt` |
+
+### SoundFont とファームウェアの関係
+
+TimGM6mb は GPL-2 ですが、ファームウェアは GPL になりません。SoundFont はファームウェアとは別のファイルで、
+フラッシュの別のパーティション（`sf2data`、0x120000）に書き、ファームウェアが起動時にデータとして読むだけだからです。
+ファームウェアのバイナリに SoundFont は入っておらず、どの SF2 を書いても動きます。
+GPL-2 の第 2 条でいう、同じ記憶媒体に置いてあるだけ（mere aggregation）の関係です。
+
+**この関係を崩さないこと。** SoundFont をファームウェアに埋め込む（`const` 配列にする、同じバイナリにリンクする）と、
+一つの作品とみなされ、ファームウェアも GPL-2 になるおそれがあります。
+
+### TimGM6mb を書き込んだ基板を配る・売るとき
+
+SoundFont は GPL-2 のまま配ることになるので、次の 2 つを満たします。
+
+1. **著作権表記とライセンス全文を渡す**。`data/TimGM6mb_LICENSE.txt` の内容を、説明書・同梱の紙・Web ページのどれかで示す
+2. **同じ SoundFont を入手できるようにする**。SF2 はそれ自体が改変に使う形（GPL のいう「ソース」）なので、
+   このリポジトリを公開してそこから取れるようにし、取得先の URL を説明書などに書く
+   （条文どおりにするなら、3 年以上有効な書面での提供の申し出）
+
+ファームウェアや基板の設計を GPL にする必要はありません。
+
+> ここに書いたのは GPL-2 の条文と一般的な解釈にもとづく整理で、法的な助言ではありません。
