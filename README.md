@@ -27,16 +27,21 @@ flowchart LR
 
 ファームウェアと SoundFont が書き込み済みの SoM を鳴らすところまでと、SoundFont を差し替える手順です。
 ここに書いたバージョンと手順のとおりにすれば動きます。
+何も書き込まれていない SoM なら、先に「[新しい基板にまとめて書き込む](#新しい基板にまとめて書き込む)」をします。
+
+このページのコマンドは、リポジトリのフォルダの中で実行する前提です（`data/TimGM6mb.sf2` などをそこからの相対パスで指定しています）。
+GitHub の **Code → Download ZIP** で落として展開するか、`git clone https://github.com/necobit/ESP32-minimum-S3-Soundfont.git` してから、
+ターミナルでそのフォルダに移動しておきます（`cd ESP32-minimum-S3-Soundfont`）。
 
 ### 1. 用意するもの
 
 | もの | 備考 |
 |---|---|
 | ESP32-minimum-S3 SoM（書き込み済み） | |
-| 書き込み / テスト用アダプタ `prog-adapter` | 基板リポジトリ `KiCad_Private/ESP32-minimum-S3/prog-adapter`。SoM・USB シリアル・オーディオジャック・MIDI 用 GROVE をまとめてつなぐ基板 |
+| 書き込み / テスト用アダプタ `prog-adapter`（なくてもよい） | SoM・FLINT・オーディオジャック・MIDI 用 GROVE をまとめてつなぐ作者の基板（基板データは未公開）。なければ下の「アダプタを使わずにつなぐ」のとおり配線する |
 | [FLINT ESP Programmer R3](https://www.switch-science.com/products/8121)（スイッチサイエンス） | USB シリアル変換。SoM への 3.3V 給電と自動書き込み（EN / IO0 の操作）を兼ねる |
 | M5Stack MIDI Unit Mini（または GROVE-MIDI-MODULE） | DIN の MIDI を GROVE（3.3V の UART）に変換する。**ユニットの JP1 をショート（3.3V 給電）にしておく** |
-| イヤホン / アンプ | 3.5mm ステレオミニ |
+| イヤホン / アンプ | 3.5mm ステレオミニ。出力はライン出力（PCM5102A）だが、イヤホンを直接挿しても聞けることを確認済み |
 | MIDI キーボードやシーケンサ | なくても、PC から USB シリアルで鳴らせる（3-2） |
 
 アダプタを使わずに自分の基板へ載せる場合は、下のピン配置のとおりにつなぎます。
@@ -56,6 +61,41 @@ MIDI_RX は ESP32-S3 の GPIO そのもの（3.3V）なので、**DIN の MIDI �
 | 7 | GND | | 7 | 3V3 |
 
 電源は 3.3V を J1-2 に入れます。基板の右下の角が円弧に切り欠いてあり、向きの目印です。
+
+#### アダプタを使わずにつなぐ
+
+書き込みとコンソール（FLINT ESP Programmer R3 と J1）:
+
+| FLINT の表記 | SoM | 備考 |
+|---|---|---|
+| RST | J1-3 EN | 書き込みのとき FLINT が自動でリセットする |
+| RX | J1-5 TXD0 | FLINT の RX は FLINT の受信。SoM の送信（TXD0）とつなぐ（たすき掛け） |
+| TX | J1-6 RXD0 | FLINT の送信を SoM の受信（RXD0）へ |
+| 3.3V | J1-2 3V3 | FLINT から SoM へ給電する |
+| IO0 | J1-4 IO0 | 書き込みモードへの切り替えに使う |
+| GND | J1-1 または J1-7 GND | |
+
+ほかの USB シリアル変換を使う場合も、TX と RX はたすき掛けにします。EN と IO0 を自動で操作できないものは、
+IO0 を GND に落としたまま EN を GND に一瞬落とすと書き込みモードに入ります（書き終わったら IO0 を離して EN をもう一度落とす）。
+
+音声（J2 と 3.5mm ステレオジャック）:
+
+| ジャック | SoM |
+|---|---|
+| Tip（先端、L） | J2-3 AOUT_L |
+| Ring（中間、R） | J2-2 AOUT_R |
+| Sleeve（根元、GND） | J2-4 GND |
+
+PCM5102A の出力は GND 基準なので、コンデンサを挟まずに直接つなげます。
+
+MIDI（M5Stack MIDI Unit Mini の GROVE と J2）:
+
+| GROVE の線 | SoM | 備考 |
+|---|---|---|
+| 黄（MIDI IN の受信データ） | J2-6 MIDI_RX | |
+| 白（MIDI OUT へ送るデータ） | J2-5 MIDI_TX | ファームウェアは使っていないので、つながなくてよい |
+| 赤（VCC） | J2-7 3V3 | ユニットの JP1 をショートして 3.3V で動かす |
+| 黒（GND） | J2-1 GND | |
 
 ### 2. つなぐ
 
@@ -89,8 +129,11 @@ FLINT のシリアルポート（コンソール、**115200bps**）は、文字�
 | Windows | `COM3` など（デバイスマネージャーの「ポート (COM と LPT)」で確認） |
 | Linux | `/dev/ttyUSB0` など |
 
-ターミナルソフト（Tera Term、`screen`、Arduino IDE のシリアルモニタなど）を 115200bps で開き、
-FLINT のリセットを押すか USB をつなぎ直すと、起動ログが出ます。
+Linux で `Permission denied` になるときは、自分を `dialout` グループに入れて、ログインし直します
+（`sudo usermod -aG dialout $USER`。Arch 系などでは `uucp` グループ）。
+
+ターミナルソフト（Tera Term、`screen`、Arduino IDE のシリアルモニタなど）を 115200bps で開いてから、
+SoM をリセットすると起動ログが出ます。リセットは、アダプタを使っていれば USB をつなぎ直す、直接つないでいれば EN（J1-3）を GND に一瞬落とします。
 
 ```
 === ESP32-minimum-S3 GM Sound Module ===
@@ -103,7 +146,7 @@ Ready
 
 `Ready` のあとに `t` を送るとテストノート（C4）が鳴ります。ほかのキーは下の「コンソール操作」を参照してください。
 
-Python から MIDI を送る例（[pyserial](https://pypi.org/project/pyserial/) を使う。`pip install pyserial`）:
+Python から MIDI を送る例（[pyserial](https://pypi.org/project/pyserial/) を使う。4-1 で作った仮想環境に `pip install pyserial` で入れ、その仮想環境の Python で実行する）:
 
 ```python
 import serial, time
@@ -115,6 +158,8 @@ port.write(bytes([0x80, 60, 0]))       # ノートオフ
 port.close()
 ```
 
+ターミナルソフトでポートを開いたまま実行すると、どちらかが読めなくなるので、先に閉じておきます。ポートを開いても SoM はリセットされません。
+
 ### 4. SoundFont を差し替える
 
 SoundFont はフラッシュの **0x120000** 番地からそのまま置きます。ファームウェアは起動時にファイルの先頭からサイズを読み、
@@ -125,8 +170,29 @@ SoundFont はフラッシュの **0x120000** 番地からそのまま置きま�
 | ソフト | バージョン | 入れ方 |
 |---|---|---|
 | Python | 3.10 以降 | [python.org](https://www.python.org/) など |
-| **esptool** | **5.x**（pioarduino 同梱の 5.0 で確認。pip 版 5.3.0 は未確認） | `pip install "esptool>=5,<6"` |
+| **esptool** | **5.x**（書き込みまで確認したのは 5.0.2 と 5.6.0。2026-11-17 時点で pip で入るのは 5.6.0） | 下のとおり、Python の仮想環境（venv）に入れる |
 | USB シリアルのドライバ | FLINT は FT231X（FTDI） | macOS / Linux は不要。Windows は通常自動で入る |
+
+esptool の入れ方。macOS（Homebrew の Python）や最近の Linux では、`pip install` をそのまま実行すると
+`externally-managed-environment` のエラーで止まるので、仮想環境を作って入れます。
+
+macOS / Linux:
+
+```bash
+python3 -m venv ~/esptool-venv
+~/esptool-venv/bin/pip install "esptool>=5,<6"
+source ~/esptool-venv/bin/activate     # ターミナルを開くたびに実行する。これで esptool コマンドが使える
+esptool version                        # v5.x と出れば OK
+```
+
+Windows（コマンドプロンプト）:
+
+```bat
+py -m venv %USERPROFILE%\esptool-venv
+%USERPROFILE%\esptool-venv\Scripts\pip install "esptool>=5,<6"
+%USERPROFILE%\esptool-venv\Scripts\activate
+esptool version
+```
 
 > **esptool 4.x は使わないでください。** 4.5.1 では、16MB を超える位置への書き込みが下位 16MB に重ね書きされ、
 > SoundFont だけでなくファームウェアまで壊れることを確認しています（2026-10-16）。最後の照合で
@@ -142,7 +208,7 @@ esptool --chip esp32s3 --port /dev/cu.usbserial-XXXXXXXX --baud 3000000 \
   write-flash --flash-size 32MB 0x120000 data/TimGM6mb.sf2
 ```
 
-- Windows では `--port COM3` などにする。1 行で書くなら `\` を消してつなげる
+- Windows では `--port COM3` などにする。コマンドプロンプトでは行末の `\` が使えないので、`\` を消して 1 行につなげる
 - `--flash-size 32MB` を必ず付ける。付けないと 16MB を超える位置に書けない
 - FLINT が書き込みモードへの切り替えとリセットを自動でするので、ボタン操作は要らない
 - 最後に `Hash of data verified.` と出れば成功。終わると自動でリセットされ、新しい SoundFont で起動する
@@ -151,8 +217,8 @@ esptool --chip esp32s3 --port /dev/cu.usbserial-XXXXXXXX --baud 3000000 \
 
 | ファイル | サイズ | 時間（実測） |
 |---|---:|---:|
-| `data/TimGM6mb.sf2` | 5,969,788 B | 約 50 秒（49〜54 秒、2026-11-09 に 6 回） |
-| `data/GeneralUser-GS.sf2`（4-5 で入手したもの） | 32,319,396 B | 約 6 分半（392 秒） |
+| `data/TimGM6mb.sf2` | 5,969,788 B | 約 40〜50 秒（esptool 5.6.0 で 42 秒、5.0.2 で 49〜54 秒） |
+| `data/GeneralUser-GS.sf2`（4-6 で入手したもの） | 32,319,396 B | 約 6 分半（392 秒） |
 
 途中で `chip stopped responding` などで止まったら、同じコマンドをもう一度実行するか、`--baud 921600` に下げます。
 3Mbps に対応しない USB シリアル（CP2102 など）では 921600 か 460800 にします（460800 だと GeneralUser GS で約 11 分半）。
@@ -217,7 +283,7 @@ SoM のファームウェア自体を書き換えるときの手順です。Soun
 | PlatformIO Core | 6.1.18 | VS Code の PlatformIO IDE 拡張でも、CLI（`pip install platformio`）でもよい |
 | プラットフォーム | **pioarduino platform-espressif32 54.03.21-2** | `platformio.ini` で URL を固定してある。初回ビルドで自動的に入る |
 | Arduino core（ESP32） | 3.2.1（ESP-IDF 5.4） | プラットフォームが自動的に入れる |
-| esptool | 5.0.2 | プラットフォームが自動的に入れる（`pio run -t upload` が使う） |
+| esptool | 5.0.2 | プラットフォームが自動的に入れる（`pio run -t upload` が使う）。4.x だと 16MB 超の書き込みが壊れる（4-1） |
 | OS | macOS（Apple Silicon） | |
 
 > PlatformIO 公式のプラットフォーム（`platform = espressif32`、6.x）ではビルドできません。
@@ -229,7 +295,10 @@ SoM のファームウェア自体を書き換えるときの手順です。Soun
 ### 手順
 
 1. `platformio.ini` の `upload_port` と `monitor_port` を、自分のシリアルポート名に書き換える
-2. ビルドして書き込む
+   （macOS は `/dev/cu.usbserial-XXXXXXXX`、Windows は `COM3` など、Linux は `/dev/ttyUSB0` など。3-2 の表を参照）
+2. ビルドして書き込む。VS Code の拡張を使う場合は、左の PlatformIO のアイコン →
+   PROJECT TASKS → esp32-minimum-s3 → General の **Build** と **Upload** が、下の 2 つのコマンドにあたる。
+   コマンドで打つときは、VS Code のコマンドパレットの「PlatformIO: New Terminal」で開いたターミナルなら `pio` が使える
 
    ```bash
    pio run              # ビルド
@@ -246,8 +315,16 @@ SoM のファームウェア自体を書き換えるときの手順です。Soun
 
 ### 新しい基板にまとめて書き込む
 
-何も書き込まれていない SoM には、`tools/flash_all.sh` で必要なものを 1 回で書き込めます。
+自分でビルドしたファームウェアを何も書き込まれていない SoM に書くときは、`tools/flash_all.sh` で必要なものを 1 回で書き込めます。
 ブートローダ・パーティション表・boot_app0・ファームウェア・SoundFont の 5 つを、1 回の接続で書き込みます。
+**macOS / Linux 用**（bash）です。Windows では、`pio run` のあとに esptool（4-1）で同じことを 1 行で書きます（`COM3` は自分のポートにする）。
+
+```bat
+esptool --chip esp32s3 --port COM3 --baud 3000000 write-flash --flash-mode dio --flash-freq 80m --flash-size 32MB 0x0 .pio\build\esp32-minimum-s3\bootloader.bin 0x8000 .pio\build\esp32-minimum-s3\partitions.bin 0xe000 %USERPROFILE%\.platformio\packages\framework-arduinoespressif32\tools\partitions\boot_app0.bin 0x10000 .pio\build\esp32-minimum-s3\firmware.bin 0x120000 data\TimGM6mb.sf2
+```
+
+`boot_app0.bin` が見つからないときは、`framework-arduinoespressif32@src-…` のような名前のフォルダを探します。
+`--flash-mode dio` は書き間違いではありません。起動の最初は DIO で読み、ブートローダが QIO に切り替えます（`pio run -t upload` と同じ指定）。
 
 ```bash
 pio run                  # 先にビルドしておく（.pio/build/ のファームウェアを使う）
@@ -258,7 +335,7 @@ tools/flash_all.sh data/GeneralUser-GS.sf2   # 別の SoundFont を書くとき�
 - ポートは `platformio.ini` の `upload_port` を使う。変えるときは `PORT=/dev/cu.usbserial-XXXXXXXX tools/flash_all.sh`
 - 1 枚あたり約 1 分 15 秒（TimGM6mb、3Mbps、2026-11-09 に 5 枚で 1 分 14 秒〜1 分 16 秒）。ほとんどが SoundFont の書き込み
 - 最初に、書き込むファームウェアと SoundFont の MD5 を表示する。何枚も書くときに、全部同じものが入ったかを確かめられる
-- tmux のシリアルモニタ（`serial-monitor` セッション）が動いていれば止めてから書き込む。ほかのソフトでポートを開いているときは、先に閉じる
+- シリアルターミナルなど、ポートを開いているソフトは先に閉じる
 - esptool は PlatformIO に入っている 5.x を探して使う（pioarduino の更新でディレクトリ名が変わることがあるため、毎回探す）
 - 5 つとも `Hash of data verified.` と出れば成功。終わると自動でリセットされて起動する
 
@@ -291,9 +368,8 @@ SoundFont が読めないとエラーで止まるので、`[perf]` が出てい�
 | コンソール | 43 / 44 | UART0 TXD0 / RXD0, 115200bps（J1-5/6） |
 
 PCM5102A は SCK=GND の BCK PLL モードなので、MCLK は出力しません。
-基板の詳細（回路図・部品・製造データ）は、基板リポジトリ `KiCad_Private/ESP32-minimum-S3` の README を参照してください。
 
-前版 [ESP32-minimum-Soundfont](../ESP32-minimum-Soundfont)（ESP32-S3-PICO-1、内蔵 8MB フラッシュ）からの派生で、
+前版 ESP32-minimum-Soundfont（ESP32-S3-PICO-1、内蔵 8MB フラッシュ。未公開）からの派生で、
 音源エンジン・ピン割当・MIDI 仕様は同じです。違うのはフラッシュまわりです。
 
 | | 前版 ESP32-minimum-Soundfont | この版 |
@@ -453,8 +529,7 @@ ESP32-S3 @240MHz / 48kHz / 256 フレームで、**予算は 5,333µs / ブロ�
 
 ### MIDI 仕様
 
-GM の標準的なコントロールチェンジに加えて、実機を調整するための非標準の CC があります
-（そのほかの詳細は [Cardputer-ADV-Soundfont の README](../Cardputer-ADV-Soundfont/README.md) を参照）。
+GM の標準的なコントロールチェンジに加えて、実機を調整するための非標準の CC があります。
 
 | CC# | 機能 | 既定 |
 |-----|------|------|
@@ -522,7 +597,7 @@ GM System On で、**全チャンネルと出力段が初期値へ戻ります**
 | `custom_partitions.csv` | パーティション表 |
 | `variants/esp32-minimum-s3/` | 自前ビルドのブートローダとピン定義 |
 | `tools/bootloader-32mb/` | ブートローダを作り直すための ESP-IDF プロジェクト |
-| `tools/flash_all.sh` | 新しい基板へ、ブートローダ〜SoundFont をまとめて書き込む |
+| `tools/flash_all.sh` | 新しい基板へ、ブートローダ〜SoundFont をまとめて書き込む（macOS / Linux） |
 | `tools/` | SF2 エンベロープ編集（CLI / GUI）、GM 音源マップ生成 |
 | `LICENSE` / `THIRD_PARTY_NOTICES.md` | このリポジトリのライセンス（MIT）と、ほかのライセンスのもの |
 | `test/` | PC で動く検証（フィルタ、同時発音数の制限、モジュレーションエンベロープ、プリセット階層、ドラムの個別設定、リバーブ） |

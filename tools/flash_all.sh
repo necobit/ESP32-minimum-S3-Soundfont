@@ -4,6 +4,7 @@
 # 使い方: tools/flash_all.sh [SF2ファイル]   （省略時 data/TimGM6mb.sf2）
 #   ポートは PORT=/dev/cu.usbserial-XXXX で変えられる（省略時 platformio.ini の upload_port）
 # 前提: 先に `pio run` でビルドしておく（.pio/build/esp32-minimum-s3/ のファームを使う）
+# 対応: macOS / Linux（bash）。Windows では README の「ビルドせずに書き込む」の esptool コマンドを使う
 set -o pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -17,7 +18,7 @@ for f in "$BOOT" "$B/partitions.bin" "$APP0" "$B/firmware.bin" "$SF2"; do
   [ -f "$f" ] || { echo "ERROR: $f がない（pio run でビルドしたか確認）"; exit 1; }
 done
 # sf2data パーティションは 0x1EE0000 = 32,374,784 B
-[ "$(stat -f %z "$SF2")" -le 32374784 ] || { echo "ERROR: $SF2 が sf2data パーティションより大きい"; exit 1; }
+[ "$(wc -c < "$SF2" | tr -d ' ')" -le 32374784 ] || { echo "ERROR: $SF2 が sf2data パーティションより大きい"; exit 1; }
 
 # esptool は 5.x を使う（4.x は 16MB 超の書き込みを下位に重ね書きする）。pio の更新でディレクトリ名が変わるので毎回探す
 ET=""
@@ -26,11 +27,11 @@ for d in ~/.platformio/packages/tool-esptoolpy*; do
 done
 [ -n "$ET" ] || { echo "ERROR: esptool 5.x が見つからない"; exit 1; }
 
-# シリアルモニタがポートを開いていると書き込めない
+# ポートを開いているソフトがあると書き込めない。作者の環境の tmux シリアルモニタ（serial-monitor）は自動で止める
 tmux kill-session -t serial-monitor 2>/dev/null && sleep 0.3
 
 echo "port: $PORT / sf2: $SF2"
-md5 -r "$B/firmware.bin" "$SF2"
+if command -v md5sum >/dev/null; then md5sum "$B/firmware.bin" "$SF2"; else md5 -r "$B/firmware.bin" "$SF2"; fi
 # --flash-size 32MB は必須（detect だと 16MB 超に書けないことがある）。mode/freq は pio run -t upload と同じ
 ~/.platformio/penv/bin/python "$ET" --chip esp32s3 --port "$PORT" --baud 3000000 \
   --before default-reset --after hard-reset write-flash -z \
