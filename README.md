@@ -251,23 +251,26 @@ esptool --chip esp32s3 --port /dev/cu.usbserial-XXXXXXXX --baud 3000000 \
 | ファイル | サイズ | ライセンス | 備考 |
 |---|---:|---|---|
 | `data/TimGM6mb.sf2` | 5,969,788 B | GPL-2（`data/TimGM6mb_LICENSE.txt`） | **既定**。入手元は MuseScore |
+| [GeneralUser-GS.sf2](https://github.com/mrbumpy409/GeneralUser-GS/blob/97049183643d5fc5a9322a69c5b09efb667c6c3a/GeneralUser-GS.sf2) | 32,319,396 B | [GeneralUser GS License v2.0](https://github.com/mrbumpy409/GeneralUser-GS/blob/97049183643d5fc5a9322a69c5b09efb667c6c3a/documentation/LICENSE.txt) | リポジトリには含めていない。リンク先から入手する（4-6） |
 
 元の TimGM6mb に戻すときは、4-2 のコマンドをそのまま実行します。
 
 #### 4-6. GeneralUser GS を使う
 
 音は GeneralUser GS v2.0.3（32,319,396 B）のほうが上です。既定では書き込まないので、このリポジトリには含めていません。
-上流（[mrbumpy409/GeneralUser-GS](https://github.com/mrbumpy409/GeneralUser-GS)）から入手して `data/` に置き、4-2 と同じ手順で書き込みます。
+次の手順で入手して書き込みます。
+
+1. [GeneralUser-GS.sf2 のページ](https://github.com/mrbumpy409/GeneralUser-GS/blob/97049183643d5fc5a9322a69c5b09efb667c6c3a/GeneralUser-GS.sf2)を開き、右上のダウンロードボタン（Download raw file）で保存する
+2. 保存したファイルを `data/GeneralUser-GS.sf2` に置く
+3. 4-2 と同じ手順で書き込む
 
 ```bash
-curl -L -o data/GeneralUser-GS.sf2 \
-  https://github.com/mrbumpy409/GeneralUser-GS/raw/97049183643d5fc5a9322a69c5b09efb667c6c3a/GeneralUser-GS.sf2
 esptool --chip esp32s3 --port /dev/cu.usbserial-XXXXXXXX --baud 3000000 \
   write-flash --flash-size 32MB 0x120000 data/GeneralUser-GS.sf2
 ```
 
-- URL は、動作を確かめた版（上流の commit `9704918`、git blob `298b552d`）に固定してある。最新版は上流の `main` にある
-- ライセンスは上流の `documentation/LICENSE.txt`。製品に組み込んで売ってよいかは、作者に問い合わせ中（下の「SoundFont について」）
+- リンクは、動作を確かめた版（上流の commit `9704918`、git blob `298b552d`）に固定してある。最新版は[作者のサイト](https://www.schristiancollins.com/generaluser.php)か[上流のリポジトリ](https://github.com/mrbumpy409/GeneralUser-GS)にある
+- ライセンスは[上流の `documentation/LICENSE.txt`](https://github.com/mrbumpy409/GeneralUser-GS/blob/97049183643d5fc5a9322a69c5b09efb667c6c3a/documentation/LICENSE.txt)。音楽制作（商用も含む）やソフトへの組み込みに使える。ハードウェア製品への組み込みは、禁止ではなく、明記がない（下の「SoundFont について」）
 - `data/GeneralUser-GS.sf2` は `.gitignore` 済みなので、置いてもコミットされない
 
 ---
@@ -440,8 +443,8 @@ GeneralUser GS で、サンプルがすべて 16MB 超にある音色（Violin�
 
 - **このリポジトリには含めていない**。入手元: https://github.com/mrbumpy409/GeneralUser-GS （動作を確かめたのは commit `9704918` のファイル、git blob `298b552d`。入手の手順は 4-6）
 - ライセンス: 上流の `documentation/LICENSE.txt`。自分の音楽制作には商用も含めて制限なし、ソフトへの組み込みと改変も可。
-  ただし「software projects」での利用しか書かれておらず、**ハードウェア製品に組み込んで販売してよいかは明記されていない**。
-  作者に問い合わせ中（2026-10-20、2026-11-02 に再送）のため、既定を TimGM6mb にしている
+  ハードウェア製品への組み込みは、**禁止されているわけではなく、明記がないだけ**。
+  念のため作者に問い合わせ中（2026-10-20、2026-11-02 に再送）で、返事が来るまでは既定を TimGM6mb にしている
 - この基板で 16MB 超の扱いを整えたのは、これを 32MB フラッシュに入れるため（上記）。性能の実測値は GeneralUser GS で取っている
 
 ### 音源エンジン
